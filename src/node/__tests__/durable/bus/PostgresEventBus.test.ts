@@ -102,21 +102,20 @@ it("multiplexes execution and command waiters on a private session and publishes
   expect(pool.end).toHaveBeenCalledTimes(1);
 });
 
-it("keeps local waiters working on send failure and restores subscriptions after session loss", async () => {
+it("keeps local waiters working and reconnects when publishing times out without socket loss", async () => {
   const { bus, client, pool } = setup();
   try {
     await bus.init();
     const local = jest.fn(async () => {});
     await bus.subscribe("execution:1", local);
-    client.query.mockRejectedValueOnce(new Error("send failed"));
+    client.query.mockRejectedValueOnce(new Error("Query read timeout"));
+    const replacement = new TestClient();
+    pool.connect.mockResolvedValueOnce(replacement);
     await expect(bus.publish("execution:1", event)).rejects.toThrow(
-      "send failed",
+      "Query read timeout",
     );
     expect(local).toHaveBeenCalledTimes(1);
 
-    const replacement = new TestClient();
-    pool.connect.mockResolvedValueOnce(replacement);
-    client.emit("error", new Error("connection lost"));
     await bus.publish("execution:1", event);
     expect(local).toHaveBeenCalledTimes(2);
 
@@ -126,6 +125,36 @@ it("keeps local waiters working on send failure and restores subscriptions after
     replacement.emit("notification", { channel: address, payload: key });
     expect(local).toHaveBeenCalledTimes(3);
     expect(replacement.query.mock.calls[0]).toEqual(client.query.mock.calls[0]);
+    expect(client.release).toHaveBeenCalledTimes(1);
+  } finally {
+    await bus.dispose();
+  }
+});
+
+it("ignores a late failure from a publisher that lost its session", async () => {
+  const { bus, client, pool } = setup();
+  try {
+    await bus.init();
+    let failPublish!: (error: Error) => void;
+    client.query.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failPublish = reject;
+        }),
+    );
+    const stale = bus.publish("execution:1", event);
+    const replacement = new TestClient();
+    pool.connect.mockResolvedValueOnce(replacement);
+    client.emit("error", new Error("connection lost"));
+
+    await setTimeout(1100);
+    await bus.publish("execution:1", event);
+    failPublish(new Error("old connection failed"));
+    await expect(stale).rejects.toThrow("old connection failed");
+    await bus.publish("execution:1", event);
+
+    expect(replacement.release).not.toHaveBeenCalled();
+    expect(replacement.query).toHaveBeenCalledTimes(3);
     expect(client.release).toHaveBeenCalledTimes(1);
   } finally {
     await bus.dispose();

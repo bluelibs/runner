@@ -40,7 +40,8 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Store records determine correctness; bus messages wake waiters and do not replace durable state.
 - PostgreSQL wake-ups use a dedicated session scoped to the store namespace. Keep the poll fallback independent of listener health. Database notifications may trigger reads only. Remote cancellation and pause still use the shared store fallback.
 - Queue creation and queue consumption are separate settings; built-ins consume only with `queue.consume: true`.
-- Redis Streams settlement and renewal check the current Redis delivery owner atomically. Reclaim preserves broker attempts across workers, and graceful cooldown leaves in-flight deliveries renewable until draining.
+- Redis Streams settlement and renewal check the current Redis delivery owner atomically. Reclaim preserves broker attempts across workers. Graceful cooldown leaves in-flight deliveries renewable until draining and removes consumer records only when they have no pending work.
+- Redis Streams consumers recreate a missing group from the beginning of the surviving stream. Store recovery still owns redispatch after actual message loss.
 - Runner integration owns an `AsyncLocalStorage` per durable runtime, not one process-wide workflow context.
 - Cooldown stops admission/consumers before disposal drains and tears down backends.
 - Audit emission is best effort and must not change workflow correctness.

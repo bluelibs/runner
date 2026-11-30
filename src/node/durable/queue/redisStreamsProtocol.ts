@@ -31,6 +31,33 @@ export interface RedisStreamsClient {
   ): Promise<number>;
 }
 
+export interface StreamConsumer {
+  id: string;
+  reader: RedisStreamsClient;
+  cursor: string;
+}
+
+function isRedisReply(error: unknown, code: "BUSYGROUP" | "NOGROUP"): boolean {
+  return error instanceof Error && error.message.startsWith(`${code} `);
+}
+
+async function ensureConsumerGroup(
+  client: RedisStreamsClient,
+  stream: string,
+): Promise<void> {
+  try {
+    await client.xgroup(
+      "CREATE",
+      stream,
+      consumerGroup,
+      firstStreamId,
+      "MKSTREAM",
+    );
+  } catch (error) {
+    if (!isRedisReply(error, "BUSYGROUP")) throw error;
+  }
+}
+
 export async function openStreamsClient(
   url: string,
   stream: string,
@@ -39,18 +66,7 @@ export async function openStreamsClient(
     maxRetriesPerRequest: 1,
   }) as RedisStreamsClient;
   try {
-    try {
-      await client.xgroup(
-        "CREATE",
-        stream,
-        consumerGroup,
-        firstStreamId,
-        "MKSTREAM",
-      );
-    } catch (error) {
-      if (!(error instanceof Error && error.message.startsWith("BUSYGROUP ")))
-        throw error;
-    }
+    await ensureConsumerGroup(client, stream);
     // Check that Redis supports reclaim before accepting workflow submissions.
     await client.xautoclaim(
       stream,
@@ -65,6 +81,48 @@ export async function openStreamsClient(
   } catch (error) {
     client.disconnect();
     throw error;
+  }
+}
+
+export async function readStreamEntry(
+  stream: string,
+  consumer: StreamConsumer,
+  visibilityTimeoutMs: number,
+  readBlockMs: number,
+  isActive: () => boolean,
+): Promise<StreamEntry | undefined> {
+  try {
+    const [cursor, claimed] = await consumer.reader.xautoclaim(
+      stream,
+      consumerGroup,
+      consumer.id,
+      visibilityTimeoutMs,
+      consumer.cursor,
+      "COUNT",
+      1,
+    );
+    consumer.cursor = cursor;
+    if (claimed.length) return claimed[0];
+    if (!isActive()) return undefined;
+    const streams = await consumer.reader.xreadgroup(
+      "GROUP",
+      consumerGroup,
+      consumer.id,
+      "COUNT",
+      1,
+      "BLOCK",
+      readBlockMs,
+      "STREAMS",
+      stream,
+      ">",
+    );
+    return streams?.[0]?.[1][0];
+  } catch (error) {
+    if (!isRedisReply(error, "NOGROUP") || !isActive()) throw error;
+    // A restarted Redis or an evicted stream can lose the consumer group.
+    await ensureConsumerGroup(consumer.reader, stream);
+    consumer.cursor = firstStreamId;
+    return undefined;
   }
 }
 
@@ -107,5 +165,13 @@ else
   if ARGV[4] == 'retry' then idle = ARGV[5] end
   redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[3], 0, ARGV[2], 'IDLE', idle, 'JUSTID')
 end
+return 1
+`;
+
+// Deleting a consumer with pending work destroys the group's ability to reclaim it.
+export const removeEmptyConsumer = `
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], '-', '+', 1, ARGV[2])
+if #pending ~= 0 then return 0 end
+redis.call('XGROUP', 'DELCONSUMER', KEYS[1], ARGV[1], ARGV[2])
 return 1
 `;

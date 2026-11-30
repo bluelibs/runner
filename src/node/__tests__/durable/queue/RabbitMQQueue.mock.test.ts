@@ -1,5 +1,6 @@
 import { RabbitMQQueue } from "../../../durable/queue/RabbitMQQueue";
 import * as amqplibModule from "../../../durable/optionalDeps/amqplib";
+import type { ConsumeMessage } from "../../../queue/rabbitmq/RabbitMQTransport.types";
 
 type ChannelMock = {
   assertQueue: jest.Mock;
@@ -272,6 +273,30 @@ describe("durable: RabbitMQQueue", () => {
       expect.objectContaining({
         id: "attempt-restart",
         attempts: 2,
+        reclaimed: true,
+      }),
+    );
+  });
+
+  it("marks a redelivery without quorum headers as reclaimed", async () => {
+    await queue.init();
+    let consumer: ((message: ConsumeMessage) => Promise<void>) | undefined;
+    channelMock.consume.mockImplementation(
+      async (_queue: string, handler: typeof consumer) => {
+        consumer = handler;
+      },
+    );
+    const handle = jest.fn(async () => {});
+    await queue.consume(handle);
+    await consumer?.({
+      content: Buffer.from(JSON.stringify({ id: "redelivery", attempts: 0 })),
+      fields: { redelivered: true },
+    });
+    expect(handle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "redelivery",
+        attempts: 1,
+        reclaimed: true,
       }),
     );
   });

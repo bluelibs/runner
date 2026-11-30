@@ -123,7 +123,7 @@ export interface DurableServiceConfig {
   eventBus?: IEventBus;
   /** Store polling for callers waiting on executions or command receipts. */
   wait?: {
-    /** Fallback poll interval in milliseconds. Defaults to 500, or 5000 with PostgreSQL notifications. */
+    /** Fallback poll delay from 1 to 2147483647 ms. Defaults to 500, or 5000 with PostgreSQL notifications. */
     defaultPollIntervalMs?: number;
   };
   logger?: Logger;
@@ -260,6 +260,7 @@ export interface ExecuteOptions {
 
 export interface WaitOptions {
   timeout?: number;
+  /** Overrides the fallback poll delay. Accepts values from 1 to 2147483647 ms. */
   waitPollIntervalMs?: number;
 }
 
@@ -292,6 +293,7 @@ export interface StartAndWaitOptions extends ExecuteOptions {
    * Use this when the caller should stop waiting even if the workflow keeps running.
    */
   waitTimeout?: number;
+  /** Overrides the fallback poll delay. Accepts values from 1 to 2147483647 ms. */
   waitPollIntervalMs?: number;
 }
 
@@ -515,12 +517,23 @@ export interface IDurableService {
   ): Promise<void>;
 }
 
+/** A delivery that could not complete under an execution lease stays queued. */
+export type ExecutionDispatchResult = void | "lease-unavailable";
+
+/** Dispatch options for a queue delivery. */
+export interface ExecutionDispatchOptions {
+  /** Wait for the previous execution lease when the broker redelivers the message. */
+  waitForLease: boolean;
+}
+
 export interface IDurableExecutionProcessor {
-  /** Runs an attempt. Reclaimed deliveries can wait for the previous execution lease to expire. */
+  /** Runs an execution attempt if its lease is available. */
+  processExecution(executionId: string): Promise<void>;
+  /** Reports a lost lease, and waits for the previous execution lease on redelivery. */
   processExecution(
     executionId: string,
-    options?: { waitForLease?: true },
-  ): Promise<void>;
+    options: ExecutionDispatchOptions | undefined,
+  ): Promise<ExecutionDispatchResult>;
 
   /**
    * Marks an execution as terminally failed when queue delivery attempts are

@@ -17,9 +17,12 @@ import {
   decodeMessage,
   firstStreamId,
   openStreamsClient,
+  readStreamEntry,
+  removeEmptyConsumer,
   updateDelivery,
   type DeliveryOperation,
   type RedisStreamsClient,
+  type StreamConsumer,
   type StreamEntry,
 } from "./redisStreamsProtocol";
 
@@ -33,12 +36,6 @@ export interface RedisStreamsQueueConfig {
   visibilityTimeoutMs?: number;
   /** Receives transport and poison-message errors. */
   logger?: Pick<Logger, "error">;
-}
-
-interface Consumer {
-  id: string;
-  reader: RedisStreamsClient;
-  cursor: string;
 }
 
 interface Delivery {
@@ -56,9 +53,10 @@ export class RedisStreamsQueue implements IDurableQueue {
   private readonly visibilityTimeoutMs: number;
   private readonly logger: Pick<Logger, "error">;
   private readonly delivery = new AsyncLocalStorage<Delivery>();
+  private readonly retiredConsumers = new Set<string>();
   private client?: RedisStreamsClient;
   private opening?: Promise<RedisStreamsClient>;
-  private consumer?: Consumer;
+  private consumer?: StreamConsumer;
 
   constructor(private readonly config: RedisStreamsQueueConfig) {
     check(config.url, Match.NonEmptyString);
@@ -121,19 +119,47 @@ export class RedisStreamsQueue implements IDurableQueue {
   async cancelConsumer(): Promise<void> {
     const consumer = this.consumer;
     this.consumer = undefined;
-    consumer?.reader.disconnect();
+    if (!consumer) return;
+    consumer.reader.disconnect();
+    this.retiredConsumers.add(consumer.id);
+    await this.cleanupConsumers(this.requireClient());
   }
 
   async dispose(): Promise<void> {
     const opening = this.opening;
     this.opening = undefined;
     await this.cancelConsumer();
-    this.client?.disconnect();
+    const client = this.client;
     this.client = undefined;
+    if (client) {
+      await this.cleanupConsumers(client);
+      client.disconnect();
+      this.retiredConsumers.clear();
+    }
     await opening?.then(
       (client) => client.disconnect(),
       () => undefined,
     );
+  }
+
+  private async cleanupConsumers(client: RedisStreamsClient): Promise<void> {
+    for (const id of this.retiredConsumers) {
+      try {
+        if (
+          await client.eval(
+            removeEmptyConsumer,
+            1,
+            this.stream,
+            consumerGroup,
+            id,
+          )
+        ) {
+          this.retiredConsumers.delete(id);
+        }
+      } catch (error) {
+        await this.report("Redis Streams consumer cleanup failed.", error);
+      }
+    }
   }
 
   async ack(messageId: string): Promise<void> {
@@ -167,12 +193,18 @@ export class RedisStreamsQueue implements IDurableQueue {
   }
 
   private async runConsumer<T>(
-    consumer: Consumer,
+    consumer: StreamConsumer,
     handler: MessageHandler<T>,
   ): Promise<void> {
     while (this.consumer === consumer) {
       try {
-        const entry = await this.read(consumer);
+        const entry = await readStreamEntry(
+          this.stream,
+          consumer,
+          this.visibilityTimeoutMs,
+          readBlockMs,
+          () => this.consumer === consumer,
+        );
         if (this.consumer === consumer && entry)
           await this.deliver(consumer, entry, handler);
       } catch (error) {
@@ -183,36 +215,8 @@ export class RedisStreamsQueue implements IDurableQueue {
     }
   }
 
-  private async read(consumer: Consumer): Promise<StreamEntry | undefined> {
-    const [cursor, claimed] = await consumer.reader.xautoclaim(
-      this.stream,
-      consumerGroup,
-      consumer.id,
-      this.visibilityTimeoutMs,
-      consumer.cursor,
-      "COUNT",
-      1,
-    );
-    consumer.cursor = cursor;
-    if (claimed.length) return claimed[0];
-    if (this.consumer !== consumer) return undefined;
-    const streams = await consumer.reader.xreadgroup(
-      "GROUP",
-      consumerGroup,
-      consumer.id,
-      "COUNT",
-      1,
-      "BLOCK",
-      readBlockMs,
-      "STREAMS",
-      this.stream,
-      ">",
-    );
-    return streams?.[0]?.[1][0];
-  }
-
   private async deliver<T>(
-    consumer: Consumer,
+    consumer: StreamConsumer,
     entry: StreamEntry,
     handler: MessageHandler<T>,
   ): Promise<void> {

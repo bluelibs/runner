@@ -135,9 +135,39 @@ describe("durable: DurableWorker", () => {
 
     await queue.handler?.(message({ executionId: "e1" }, "execute"));
 
-    expect(processExecution).toHaveBeenCalledWith("e1");
+    expect(processExecution).toHaveBeenCalledWith("e1", {
+      waitForLease: false,
+    });
     expect(queue.ackCalls).toEqual(["m1"]);
   });
+
+  it.each([true, undefined] as const)(
+    "requeues a delivery that cannot complete under its lease (reclaimed: %p)",
+    async (reclaimed) => {
+      const queue = new TestQueue();
+      const { service, failExecutionDeliveryExhausted } = createService();
+      const processExecution = jest
+        .spyOn(service, "processExecution")
+        .mockResolvedValue("lease-unavailable");
+      const worker = new DurableWorker(service, queue, createSilentLogger());
+      await worker.start();
+
+      await queue.handler?.({
+        ...message({ executionId: "e1" }, "resume"),
+        attempts: 3,
+        maxAttempts: 3,
+        reclaimed,
+      });
+
+      expect(processExecution).toHaveBeenCalledWith("e1", {
+        waitForLease: reclaimed === true,
+      });
+      expect(queue.ackCalls).toEqual([]);
+      expect(queue.nackCalls).toEqual([{ id: "m1", requeue: true }]);
+      expect(failExecutionDeliveryExhausted).not.toHaveBeenCalled();
+      await worker.stop();
+    },
+  );
 
   it("allows start() to be retried after queue.consume() fails during startup", async () => {
     const queue = new FailingConsumeQueue(1);
@@ -307,7 +337,9 @@ describe("durable: DurableWorker", () => {
 
     await queue.handler?.(message({ executionId: "e1" }, "execute"));
 
-    expect(processExecution).toHaveBeenCalledWith("e1");
+    expect(processExecution).toHaveBeenCalledWith("e1", {
+      waitForLease: false,
+    });
     expect(queue.ackCalls).toEqual(["m1"]);
   });
 
@@ -336,7 +368,9 @@ describe("durable: DurableWorker", () => {
     await worker.start();
 
     await queue.handler?.(message({ executionId: "e1" }, "schedule"));
-    expect(processExecution).toHaveBeenCalledWith("e1");
+    expect(processExecution).toHaveBeenCalledWith("e1", {
+      waitForLease: false,
+    });
     expect(queue.ackCalls).toEqual(["m1"]);
   });
 

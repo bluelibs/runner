@@ -1,5 +1,6 @@
 import { defineEvent } from "../../../../..";
 import { DurableContext } from "../../../../durable/core/DurableContext";
+import { DurableService } from "../../../../durable/core/DurableService";
 import { WaitManager } from "../../../../durable/core/managers/WaitManager";
 import { MemoryEventBus } from "../../../../durable/bus/MemoryEventBus";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
@@ -74,4 +75,27 @@ describe("durable: finite wait durations", () => {
       "Invalid wait poll interval: expected a finite number of milliseconds.",
     );
   });
+
+  it.each([0, -1, 2_147_483_648])(
+    "rejects poll intervals that would collapse into a 1ms timer: %p",
+    async (intervalMs) => {
+      const store = new MemoryStore();
+      const getExecution = jest.spyOn(store, "getExecution");
+      expect(
+        () =>
+          new DurableService({
+            store,
+            wait: { defaultPollIntervalMs: intervalMs },
+          }),
+      ).toThrow(/Invalid wait poll interval/);
+
+      const manager = new WaitManager(store);
+      await expect(
+        manager.waitForResult("e1", {
+          waitPollIntervalMs: intervalMs,
+        }),
+      ).rejects.toThrow(/Invalid wait poll interval/);
+      expect(getExecution).not.toHaveBeenCalled();
+    },
+  );
 });

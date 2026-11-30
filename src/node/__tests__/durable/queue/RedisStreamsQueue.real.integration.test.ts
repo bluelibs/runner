@@ -107,6 +107,23 @@ describeWithRedis("durable: Redis Streams delivery (real integration)", () => {
     expect(await redis.xlen(stream)).toBe(0);
   });
 
+  it("recreates a lost consumer group and processes new submissions without restarting the worker", async () => {
+    const queue = await createQueue();
+    const first = await queue.enqueue(job);
+    const processedFirst = createDeferred<void>();
+    const processedSecond = createDeferred<string>();
+    await queue.consume(async (message) => {
+      await queue.ack(message.id);
+      if (message.id === first) processedFirst.resolve();
+      else processedSecond.resolve(message.id);
+    });
+    await processedFirst.promise;
+    expect(await redis.del(stream)).toBe(1);
+    const second = await queue.enqueue(job);
+    await expect(processedSecond.promise).resolves.toBe(second);
+    expect(await redis.xlen(stream)).toBe(0);
+  });
+
   it("keeps a long delivery owned while the consumer drains after cooldown", async () => {
     const owner = await createQueue();
     const competing = await createQueue();
@@ -132,11 +149,17 @@ describeWithRedis("durable: Redis Streams delivery (real integration)", () => {
         [id, expect.any(String), expect.any(Number), 1],
       ]);
       expect(anotherHandler).not.toHaveBeenCalled();
+      const ownerId = Array.isArray(pending[0]) ? pending[0][1] : undefined;
+      release.resolve();
+      await completed.promise;
+      expect(await redis.xlen(stream)).toBe(0);
+      await owner.dispose();
+      expect(
+        await redis.xinfo("CONSUMERS", stream, "runner"),
+      ).not.toContainEqual(expect.arrayContaining(["name", ownerId]));
     } finally {
       release.resolve();
     }
-    await completed.promise;
-    expect(await redis.xlen(stream)).toBe(0);
   });
 
   it("prevents a stale handler from acknowledging after another consumer takes ownership", async () => {

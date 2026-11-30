@@ -139,6 +139,21 @@ it("stops a read that returns after cancellation without delivering the message"
   await queue.dispose();
 });
 
+it("retries consumer cleanup during disposal if Redis was unavailable during cooldown", async () => {
+  const { queue, client, logger } = setup();
+  await queue.init();
+  await queue.consume(jest.fn());
+  client.eval.mockRejectedValueOnce(new Error("Redis unavailable"));
+  await queue.cancelConsumer();
+  expect(logger.error).toHaveBeenCalledWith(
+    "Redis Streams consumer cleanup failed.",
+    expect.any(Object),
+  );
+  await queue.dispose();
+  expect(client.eval).toHaveBeenCalledTimes(2);
+  expect(client.disconnect).toHaveBeenCalledTimes(1);
+});
+
 it("drops a delivery whose claim changes before it reaches the handler", async () => {
   const { queue, client, reader } = setup();
   const checked = deferred<number>();

@@ -2,6 +2,7 @@ import { DurableService } from "../../../../durable/core/DurableService";
 import { SuspensionSignal } from "../../../../durable/core/interfaces/context";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
 import { createExecutionLockState } from "../../../../durable/core/managers/ExecutionManager.locking";
+import * as durableUtils from "../../../../durable/core/utils";
 import {
   createTaskExecutor,
   okTask,
@@ -9,6 +10,29 @@ import {
 } from "../../helpers/DurableService.unit.helpers";
 
 describe("durable: ExecutionManager lock ownership", () => {
+  it("reports a reclaimed delivery that cannot acquire the lease within one lease window", async () => {
+    const sleep = jest
+      .spyOn(durableUtils, "sleepMs")
+      .mockResolvedValue(undefined);
+    const store = new MemoryStore();
+    const task = okTask("busy-lease");
+    const service = new DurableService({ store, tasks: [task] });
+    try {
+      await store.saveExecution(
+        pendingExecution({ id: "one", workflowKey: task.id }),
+      );
+      await store.acquireLock("execution:one", 60_000);
+      await expect(
+        service.processExecution("one", { waitForLease: true }),
+      ).resolves.toBe("lease-unavailable");
+      expect(sleep).toHaveBeenCalledTimes(30);
+      expect((await store.getExecution("one"))?.status).toBe("pending");
+    } finally {
+      await service.stop();
+      sleep.mockRestore();
+    }
+  });
+
   it("releases the execution lease if a custom ownership scope cannot be created", async () => {
     const store = new MemoryStore();
     const task = okTask("scope-failure");
@@ -50,6 +74,9 @@ describe("durable: ExecutionManager lock ownership", () => {
       taskExecutor: createTaskExecutor({ [task.id]: run }),
     });
     await expect(service.processExecution("one")).resolves.toBeUndefined();
+    await expect(
+      service.processExecution("one", { waitForLease: false }),
+    ).resolves.toBe("lease-unavailable");
     expect(run).not.toHaveBeenCalled();
     expect((await store.getExecution("one"))?.status).toBe("pending");
     await service.stop();

@@ -1,7 +1,11 @@
 import type { IDurableStore } from "../interfaces/store";
 import type { IEventBus } from "../interfaces/bus";
 import type { WaitOptions } from "../interfaces/service";
-import { assertFiniteDurationMs, DurableExecutionError } from "../utils";
+import {
+  assertFiniteDurationMs,
+  assertWaitPollIntervalMs,
+  DurableExecutionError,
+} from "../utils";
 import { waitForStoreResult } from "./waitForStoreResult";
 import { ExecutionStatus } from "../types";
 
@@ -35,7 +39,7 @@ export class WaitManager {
     options?: WaitOptions,
   ): Promise<TResult> {
     assertFiniteDurationMs("wait timeout", options?.timeout);
-    assertFiniteDurationMs("wait poll interval", options?.waitPollIntervalMs);
+    assertWaitPollIntervalMs(options?.waitPollIntervalMs);
     const startedAt = Date.now();
     const timeoutMs = options?.timeout ?? this.config?.defaultTimeout;
     const pollEveryMs =

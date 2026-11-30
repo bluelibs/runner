@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Durable workflow queues can use Redis Streams on Redis 6.2+ in both `redisWorkflow` and `postgresWorkflow`. Select `queue.transport: "redis-streams"` for consumer-group delivery and recovery of abandoned messages. Existing RabbitMQ configurations keep their behavior.
+- Durable workflow queues can use Redis Streams on Redis 6.2+ in both `redisWorkflow` and `postgresWorkflow`. Select `queue.transport: "redis-streams"` for consumer-group delivery and recovery of abandoned messages. RabbitMQ remains the default queue transport.
+- Redis Streams and RabbitMQ workers requeue deliveries when execution ownership is lost. Redeliveries wait for the previous execution lease and stay queued if the lease remains unavailable.
 - `postgresWorkflow` uses native PostgreSQL result and command notifications by default when connection settings are available and Redis is omitted. This opens one dedicated listener session per resource and changes the wait polling fallback from 500 ms to 5 seconds. Deployments using transaction pooling can supply a session-capable listener connection or set `eventBus.postgres: false`. Pool-only and Redis configurations retain their polling defaults.
+- Result polling rejects intervals outside the supported Node timer range of 1 to 2147483647 milliseconds.
 
 ## 6.10.0 - 2026-11-25
 

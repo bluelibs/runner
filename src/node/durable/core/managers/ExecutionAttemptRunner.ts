@@ -4,6 +4,8 @@ import type { IDurableStore } from "../interfaces/store";
 import type { IEventBus } from "../interfaces/bus";
 import type {
   DurableServiceConfig,
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
   ITaskExecutor,
 } from "../interfaces/service";
 import type { ITask } from "../../../../types/task";
@@ -97,8 +99,8 @@ export class ExecutionAttemptRunner {
 
   async processExecution(
     executionId: string,
-    options?: { waitForLease?: true },
-  ): Promise<void> {
+    options?: ExecutionDispatchOptions,
+  ): Promise<ExecutionDispatchResult> {
     const snapshot = await this.deps.store.getExecution(executionId);
     if (!snapshot) return;
     if (isExecutionTerminal(snapshot.status)) return;
@@ -120,7 +122,7 @@ export class ExecutionAttemptRunner {
     });
 
     if (acquiredLock === null) {
-      return;
+      return options?.waitForLease ? "lease-unavailable" : undefined;
     }
 
     const lockState = createExecutionLockState();
@@ -170,6 +172,7 @@ export class ExecutionAttemptRunner {
         this.deps.cancellation.getShutdownInterruptionReason(),
       kickoffExecution: this.deps.persistence.kickoffExecution,
     });
+    if (lockState.lost && options) return "lease-unavailable";
   }
 
   /**

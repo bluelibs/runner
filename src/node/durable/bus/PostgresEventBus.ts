@@ -11,6 +11,7 @@ import {
 import { MemoryEventBus } from "./MemoryEventBus";
 
 const reconnectDelayMs = 1_000;
+const maxReconnectDelayMs = 30_000;
 const connectionTimeoutMs = 5_000;
 
 function digest(value: string): string {
@@ -38,6 +39,7 @@ export class PostgresEventBus extends MemoryEventBus {
   private closeSession?: () => void;
   private connecting?: Promise<void>;
   private reconnect?: ReturnType<typeof setTimeout>;
+  private nextReconnectDelayMs = reconnectDelayMs;
   private disposed = false;
 
   constructor(private readonly config: PostgresEventBusConfig) {
@@ -103,7 +105,10 @@ export class PostgresEventBus extends MemoryEventBus {
       client.on("end", onLost);
       try {
         await client.query(`LISTEN ${this.channel}`);
-        if (this.closeSession === close) this.client = client;
+        if (this.closeSession === close) {
+          this.client = client;
+          this.nextReconnectDelayMs = reconnectDelayMs;
+        }
       } catch (error) {
         close();
         throw error;
@@ -125,22 +130,30 @@ export class PostgresEventBus extends MemoryEventBus {
     if (this.disposed || this.reconnect || this.closeSession || !this.pool)
       return;
     const pool = this.pool;
+    const delay = this.nextReconnectDelayMs;
+    this.nextReconnectDelayMs = Math.min(delay * 2, maxReconnectDelayMs);
     this.reconnect = setTimeout(() => {
       this.reconnect = undefined;
       this.connecting = this.listen(pool);
-    }, reconnectDelayMs);
+    }, delay);
     this.reconnect.unref();
   }
 
   override async publish(channel: string, event: BusEvent): Promise<void> {
     const key = wakeupKey(channel);
-    if (!key || !this.client) {
+    const client = this.client;
+    if (!key || !client) {
       await super.publish(key ?? `local:${channel}`, event);
       return;
     }
     try {
-      await this.client.query("SELECT pg_notify($1, $2)", [this.channel, key]);
+      await client.query("SELECT pg_notify($1, $2)", [this.channel, key]);
     } catch (error) {
+      // A query timeout can leave the session open but unable to answer.
+      if (client === this.client) {
+        this.closeSession?.();
+        this.scheduleReconnect();
+      }
       await super.publish(key, event);
       throw error;
     }
