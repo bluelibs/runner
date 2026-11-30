@@ -665,12 +665,13 @@ const reg = durable.with({ persist: { filename: "./.runner/durable.sqlite" } });
 const durable = resources.postgresWorkflow.fork("app-postgres");
 const reg = durable.with({
   postgres: { connectionString: process.env.DATABASE_URL! },
-  redis: { url: process.env.REDIS_URL! }, // Optional: defaults to MemoryEventBus
   timers: { enabled: true },
   recovery: { onStartup: true },
 });
 ```
 
+- Native PostgreSQL `LISTEN` / `NOTIFY` wakes result and command waiters across replicas. It uses one dedicated session per resource and a 5-second store fallback (`wait.defaultPollIntervalMs`).
+- Provide a direct or session-pooled connection string or pool options for the listener. Passing only a structural pool uses local notifications and polling. Set `eventBus: { postgres: false }` for local notifications or `redis: { url }` for Redis Pub/Sub. Add `queue` independently for RabbitMQ execution dispatch.
 - Direct store classes `SqliteStore` and `PostgresStore` are exported from `@bluelibs/runner/node` and support both `retention.onComplete` and `retention.receipts`.
 
 ## Testing

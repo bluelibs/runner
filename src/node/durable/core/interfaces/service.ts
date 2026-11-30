@@ -121,6 +121,11 @@ export interface DurableServiceConfig {
   store: IDurableStore;
   queue?: IDurableQueue;
   eventBus?: IEventBus;
+  /** Store polling for callers waiting on executions or command receipts. */
+  wait?: {
+    /** Fallback poll interval in milliseconds. Defaults to 500, or 5000 with PostgreSQL notifications. */
+    defaultPollIntervalMs?: number;
+  };
   logger?: Logger;
   taskExecutor?: ITaskExecutor;
   determinism?: {

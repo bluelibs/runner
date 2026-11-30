@@ -27,7 +27,7 @@ import type {
 import type { Schedule } from "./types";
 import type { IEventDefinition } from "../../../types/event";
 import type { ITask } from "../../../types/task";
-import { createExecutionId } from "./utils";
+import { assertFiniteDurationMs, createExecutionId } from "./utils";
 import { HistoryCollector } from "./HistoryCollector";
 import { ClusterRecovery } from "./managers/ClusterRecovery";
 import { resolveTimerConfig } from "./timerConfig";
@@ -89,6 +89,10 @@ export class DurableService implements IDurableService {
   private readonly workerId: string;
 
   constructor(private readonly config: DurableServiceConfig) {
+    assertFiniteDurationMs(
+      "wait poll interval",
+      config.wait?.defaultPollIntervalMs,
+    );
     const baseLogger =
       config.logger ??
       new Logger({
@@ -136,9 +140,11 @@ export class DurableService implements IDurableService {
     );
 
     // Initialize wait manager
-    this.waitManager = new WaitManager(config.store, config.eventBus, {
-      defaultPollIntervalMs: 500,
-    });
+    this.waitManager = new WaitManager(
+      config.store,
+      config.eventBus,
+      config.wait,
+    );
 
     // Initialize schedule manager
     this.scheduleManager = new ScheduleManager(config.store, this.taskRegistry);

@@ -35,6 +35,7 @@ describe("durable: postgresDurableResource (config-only)", () => {
     ) {
       this.cfg = cfg;
     });
+    const PostgresEventBus = jest.fn();
     const RabbitMQQueue = jest.fn(function (
       this: { cfg: unknown },
       cfg: unknown,
@@ -57,6 +58,9 @@ describe("durable: postgresDurableResource (config-only)", () => {
     jest.doMock("../../../durable/bus/MemoryEventBus", () => ({
       MemoryEventBus,
     }));
+    jest.doMock("../../../durable/bus/PostgresEventBus", () => ({
+      PostgresEventBus,
+    }));
     jest.doMock("../../../durable/queue/RabbitMQQueue", () => ({
       RabbitMQQueue,
     }));
@@ -74,6 +78,7 @@ describe("durable: postgresDurableResource (config-only)", () => {
       PostgresStore,
       RedisEventBus,
       MemoryEventBus,
+      PostgresEventBus,
       RabbitMQQueue,
     };
   }
@@ -141,6 +146,7 @@ describe("durable: postgresDurableResource (config-only)", () => {
       }),
     );
     expect(deps.RedisEventBus).toHaveBeenCalledTimes(1);
+    expect(deps.PostgresEventBus).not.toHaveBeenCalled();
     expect(deps.MemoryEventBus).not.toHaveBeenCalled();
     expect(deps.RabbitMQQueue).toHaveBeenCalledTimes(1);
     expect(deps.createRunnerDurableRuntime).toHaveBeenCalledWith(
@@ -163,14 +169,16 @@ describe("durable: postgresDurableResource (config-only)", () => {
     expect(deps.disposeDurableService).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to MemoryEventBus, disables queue when omitted or disabled, and handles uninitialized lifecycle", async () => {
+  it("defaults to a Postgres listener and slower receipt polling", async () => {
     const deps = mockRuntimeDeps();
     const forked = deps.postgresDurableResource.fork("pg-single");
     await forked.init!(
       {
         postgres: {
+          pool: {} as never,
           poolConfig: { connectionString: "postgres://localhost/app" },
         },
+        store: { namespace: "shared-workflows" },
         queue: { url: "amqp://localhost", enabled: false },
       },
       {
@@ -183,11 +191,21 @@ describe("durable: postgresDurableResource (config-only)", () => {
       { runtimeConfig: null } as never,
     );
 
-    expect(deps.MemoryEventBus).toHaveBeenCalledTimes(1);
+    expect(deps.PostgresEventBus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        namespace: "shared-workflows",
+        poolConfig: { connectionString: "postgres://localhost/app" },
+      }),
+    );
+    expect(deps.createRunnerDurableRuntime).toHaveBeenCalledWith(
+      expect.objectContaining({ wait: { defaultPollIntervalMs: 5000 } }),
+      expect.anything(),
+    );
+    expect(deps.MemoryEventBus).not.toHaveBeenCalled();
     expect(deps.RedisEventBus).not.toHaveBeenCalled();
     expect(deps.RabbitMQQueue).not.toHaveBeenCalled();
     expect(deps.PostgresStore).toHaveBeenCalledWith(
-      expect.objectContaining({ namespace: "pg-single" }),
+      expect.objectContaining({ namespace: "shared-workflows" }),
     );
 
     await forked.cooldown!({} as never, {} as never, {} as never, {
@@ -198,4 +216,36 @@ describe("durable: postgresDurableResource (config-only)", () => {
     });
     expect(deps.disposeDurableService).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [{ pool: {} as never }, undefined],
+    [
+      { connectionString: "postgres://localhost/app" },
+      { postgres: false as const },
+    ],
+  ] as const)(
+    "uses local notifications for %j with options %j",
+    async (postgres, eventBus) => {
+      const deps = mockRuntimeDeps();
+      const forked = deps.postgresDurableResource.fork("pg-local");
+      await forked.init!(
+        { postgres, eventBus, wait: { defaultPollIntervalMs: 2000 } },
+        {
+          taskRunner: {} as never,
+          eventManager: {} as never,
+          runnerStore: {} as never,
+          logger: undefined as never,
+          serializer: {} as never,
+        },
+        { runtimeConfig: null },
+      );
+
+      expect(deps.PostgresEventBus).not.toHaveBeenCalled();
+      expect(deps.MemoryEventBus).toHaveBeenCalledTimes(1);
+      expect(deps.createRunnerDurableRuntime).toHaveBeenCalledWith(
+        expect.objectContaining({ wait: { defaultPollIntervalMs: 2000 } }),
+        expect.anything(),
+      );
+    },
+  );
 });

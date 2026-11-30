@@ -144,7 +144,7 @@ export async function submitCommand(
     eventBus: deps.config.eventBus,
     startedAt: started,
     timeoutMs: options.waitTimeoutMs,
-    pollEveryMs: 500,
+    pollEveryMs: deps.config.wait?.defaultPollIntervalMs ?? 500,
     buildTimeoutError: async () =>
       durableExecutionInvariantError.new({
         message: "Command wait timed out; the durable request remains pending.",

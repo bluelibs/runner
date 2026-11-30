@@ -21,7 +21,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `core/`: service/resource/context/operator facades, typed interfaces, and focused managers.
 - `store/`: durable records, indexes, waiters, schedules, snapshots, SQL adapters (`SqliteStore`, `PostgresStore`), and lock ownership.
 - `queue/`: memory and RabbitMQ execution delivery; delegates shared transport to `../queue/`.
-- `bus/`: memory, Redis pub/sub, and no-op wakeup notifications.
+- `bus/`: memory, Redis pub/sub, PostgreSQL result and command wake-ups, and no-op notifications.
 - `resources/`: built-in backend composition (`memoryWorkflow`, `redisWorkflow`, `sqliteWorkflow`, `postgresWorkflow`), isolation defaults, and shutdown abort hook.
 - `tags/`: workflow key/admission/signal metadata and durable runtime discovery.
 - `emitters/` and `events.ts`: translate audit records into Runner events.
@@ -38,6 +38,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Memory backends own state per instance. File persistence and SQLite (`SqliteStore`) target single-process local deployments; Redis and PostgreSQL (`PostgresStore`) support shared multi-worker backend state.
 - Step `concurrency` derives pools from persisted workflow key + explicit step ID or an explicit shared key; full pools durably suspend and free workflow admission.
 - Store records determine correctness; bus messages wake waiters and do not replace durable state.
+- PostgreSQL wake-ups use a dedicated session scoped to the store namespace. Keep the poll fallback independent of listener health. Database notifications may trigger reads only. Remote cancellation and pause still use the shared store fallback.
 - Queue creation and queue consumption are separate settings; built-ins consume only with `queue.consume: true`.
 - Runner integration owns an `AsyncLocalStorage` per durable runtime, not one process-wide workflow context.
 - Cooldown stops admission/consumers before disposal drains and tears down backends.

@@ -3,7 +3,12 @@ import {
   rewritePgPlaceholders,
 } from "../../../durable/store/sql/postgresBackend";
 import * as pgOptional from "../../../durable/optionalDeps/pg";
-import type { PgPoolLike } from "../../../durable/optionalDeps/pg";
+import type {
+  PgNotificationPoolLike,
+  PgPoolLike,
+} from "../../../durable/optionalDeps/pg";
+
+const sessionEvents = { on: jest.fn(), off: jest.fn() };
 
 describe("durable: Postgres backend & placeholder rewriting", () => {
   afterEach(() => jest.restoreAllMocks());
@@ -24,9 +29,13 @@ describe("durable: Postgres backend & placeholder rewriting", () => {
     const release = jest.fn();
     const query = jest.fn(async () => ({ rows: [{ id: "1" }] }));
     const end = jest.fn(async () => {});
-    const fakePool: PgPoolLike = {
+    const fakePool: PgNotificationPoolLike = {
       query: query as never,
-      connect: jest.fn(async () => ({ query: query as never, release })),
+      connect: jest.fn(async () => ({
+        query: query as never,
+        release,
+        ...sessionEvents,
+      })),
       end,
     };
     const spy = jest
@@ -53,11 +62,12 @@ describe("durable: Postgres backend & placeholder rewriting", () => {
     await b2.dispose();
     expect(spy).toHaveBeenCalledWith({ max: 5 });
 
-    const noEndPool: PgPoolLike = {
+    const noEndPool: PgNotificationPoolLike = {
       query: jest.fn(async () => ({ rows: [] })) as never,
       connect: jest.fn(async () => ({
         query: jest.fn(async () => ({ rows: [] })) as never,
         release,
+        ...sessionEvents,
       })),
     };
     spy.mockReturnValueOnce(noEndPool);
@@ -112,9 +122,13 @@ describe("durable: Postgres backend & placeholder rewriting", () => {
       }
       return { rows: [] };
     });
-    const fakePool: PgPoolLike = {
+    const fakePool: PgNotificationPoolLike = {
       query: poolQuery as never,
-      connect: jest.fn(async () => ({ query: clientQuery as never, release })),
+      connect: jest.fn(async () => ({
+        query: clientQuery as never,
+        release,
+        ...sessionEvents,
+      })),
       end: jest.fn(async () => {}),
       on: jest.fn((_event, listener) => {
         errorListeners.push(listener);

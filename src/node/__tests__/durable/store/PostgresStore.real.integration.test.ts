@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { r, run } from "../../../../public";
 import { resources, tags } from "../../../node";
 import { PostgresStore } from "../../../durable/store/PostgresStore";
+import { PostgresEventBus } from "../../../durable/bus/PostgresEventBus";
 import { registerSqlExecContractTests } from "./sqlStoreContract.exec.helpers";
 import { registerSqlViewsContractTests } from "./sqlStoreContract.viewsRetention.helpers";
 import { registerSqlRetentionContractTests } from "./sqlStoreContract.retention.helpers";
@@ -34,6 +36,79 @@ describeIfPostgres("durable: PostgresStore (real integration)", () => {
   registerSqlSignalContractTests("PostgresStore(real)", factory);
   registerSqlTimersAndCommandsContractTests("PostgresStore(real)", factory);
   registerPostgresConcurrencyTests(postgresUrl!);
+
+  it("wakes a result waiter on another runtime before the first fallback poll", async () => {
+    const namespace = `${runNamespacePrefix}:wait`;
+    const approve = r.event<number>("approve").build();
+    const durable = resources.postgresWorkflow.fork("pg-wait");
+    const registration = durable.with({
+      namespace,
+      // The listener must leave capacity for normal queries and transactions.
+      postgres: { connectionString: postgresUrl!, poolConfig: { max: 1 } },
+      wait: { defaultPollIntervalMs: 15_000 },
+      timers: { enabled: false },
+      garbageCollection: { enabled: false },
+    });
+    const task = r
+      .task("pg-wait-task")
+      .dependencies({ durable })
+      .tags([tags.durableWorkflow.with({ signals: [approve] })])
+      .run(async (_input: undefined, { durable }) =>
+        durable.use().waitForSignal(approve),
+      )
+      .build();
+    const app = r
+      .resource("app-pg-wait")
+      .register([resources.durable, registration, task])
+      .build();
+
+    const workerRuntime = await run(app);
+    try {
+      const waitingRuntime = await run(app);
+      try {
+        const worker = workerRuntime.getResourceValue(durable);
+        const waiting = waitingRuntime.getResourceValue(durable);
+        const id = await worker.start(task);
+        const subscribe = PostgresEventBus.prototype.subscribe;
+        let markSubscribed!: () => void;
+        const subscribed = new Promise<void>((resolve) => {
+          markSubscribed = resolve;
+        });
+        const subscription = jest
+          .spyOn(PostgresEventBus.prototype, "subscribe")
+          .mockImplementation(async function (
+            this: PostgresEventBus,
+            channel,
+            handler,
+          ) {
+            await subscribe.call(this, channel, handler);
+            if (channel === `execution:${id}`) markSubscribed();
+          });
+
+        try {
+          const result = waiting.wait(id, { timeout: 3_000 });
+          // The deadline rechecks the store itself. Race an earlier, independent timer.
+          const observed = Promise.race([
+            result,
+            setTimeout(2_000, "missed notification", { ref: false }),
+          ]);
+          await Promise.race([subscribed, observed]);
+          await worker.signal(id, approve, 42);
+          await expect(observed).resolves.toEqual({
+            kind: "signal",
+            payload: 42,
+          });
+          await result;
+        } finally {
+          subscription.mockRestore();
+        }
+      } finally {
+        await waitingRuntime.dispose();
+      }
+    } finally {
+      await workerRuntime.dispose();
+    }
+  });
 
   it("executes a real Postgres workflow via postgresWorkflow with two-stage receipt retention", async () => {
     const namespace = `${runNamespacePrefix}:e2e`;

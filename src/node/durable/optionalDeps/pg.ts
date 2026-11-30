@@ -24,6 +24,32 @@ export interface PgClientLike {
   release(err?: boolean | Error): void;
 }
 
+/** Session events used by an owned `pg` notification listener. */
+export interface PgNotificationClientLike extends PgClientLike {
+  /** Registers a PostgreSQL notification callback. */
+  on(
+    event: "notification",
+    listener: (message: PgNotification) => void,
+  ): unknown;
+  /** Registers a connection loss callback. */
+  on(event: "error" | "end", listener: () => void): unknown;
+  /** Removes a PostgreSQL notification callback. */
+  off(
+    event: "notification",
+    listener: (message: PgNotification) => void,
+  ): unknown;
+  /** Removes a connection loss callback. */
+  off(event: "error" | "end", listener: () => void): unknown;
+}
+
+/** Notification fields exposed by the `pg` client. */
+export interface PgNotification {
+  /** PostgreSQL channel on which the notification arrived. */
+  channel: string;
+  /** Optional text sent with the notification. */
+  payload?: string;
+}
+
 /** Minimal PostgreSQL pool contract compatible with `pg.Pool`. */
 export interface PgPoolLike {
   /** Executes a single parameterized SQL query using an available pooled connection. */
@@ -39,7 +65,15 @@ export interface PgPoolLike {
   on?(event: "error", listener: (error: Error) => void): unknown;
 }
 
-type PgPoolConstructor = new (config?: Record<string, unknown>) => PgPoolLike;
+/** Owned `pg.Pool` with event-capable checked-out clients. */
+export interface PgNotificationPoolLike extends PgPoolLike {
+  /** Acquires a session capable of receiving notifications. */
+  connect(): Promise<PgNotificationClientLike>;
+}
+
+type PgPoolConstructor = new (
+  config?: Record<string, unknown>,
+) => PgNotificationPoolLike;
 
 let cachedPgPoolConstructor: PgPoolConstructor | null = null;
 
@@ -88,7 +122,7 @@ function loadPgPoolConstructor(): PgPoolConstructor {
 /** Creates a `pg.Pool` instance from connection options or a connection string. */
 export function createPgPool(
   config: string | Record<string, unknown>,
-): PgPoolLike {
+): PgNotificationPoolLike {
   const Pool = loadPgPoolConstructor();
   return typeof config === "string"
     ? new Pool({ connectionString: config })

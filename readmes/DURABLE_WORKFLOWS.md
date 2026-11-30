@@ -1339,18 +1339,32 @@ const durableRegistration = durable.with({
 
 ### PostgreSQL Backend (Multi-Worker)
 
-`resources.postgresWorkflow` (`PostgresStore`) persists durable state in PostgreSQL (requires optional `pg` or a structural `PgPoolLike` adapter) using row-level `FOR UPDATE` locking and `FOR UPDATE SKIP LOCKED` timer claiming. Omit `redis` for single-node polling or pass `redis` + `queue` for distributed event notifications and worker queues:
+`resources.postgresWorkflow` persists state in PostgreSQL and coordinates workers with row locks and `FOR UPDATE SKIP LOCKED` timer claims. The resource uses native `LISTEN` / `NOTIFY` to wake result and command waiters across replicas when configured with a connection string or pool options:
 
 ```ts
 const durable = resources.postgresWorkflow.fork("app-postgres");
 
 const durableRegistration = durable.with({
   postgres: { connectionString: process.env.DATABASE_URL! },
-  redis: { url: process.env.REDIS_URL! }, // Optional: falls back to MemoryEventBus
   timers: { enabled: true, pollIntervalMs: 1000, concurrency: 10 },
   recovery: { onStartup: true },
 });
 ```
+
+Each resource uses one dedicated listener connection in addition to its store pool.
+Replicas sharing a store namespace also share its notification channel.
+Give the listener a direct connection or a session-pooled endpoint. If the store uses
+a caller-provided `PgPoolLike`, pass `postgres.connectionString` or `postgres.poolConfig`
+alongside it to configure the listener separately. A pool-only configuration uses
+local notifications and store polling. Set `eventBus: { postgres: false }` to opt
+out, or set `redis: { url }` to select Redis Pub/Sub. Configure `queue` independently
+to hand execution off to RabbitMQ workers.
+
+Waiters re-read the store when notified and fall back to polling every
+5 seconds with native notifications, or every 500 ms with the other bus options.
+Tune both result and command polling with `wait.defaultPollIntervalMs`.
+Override the interval for an individual result wait with `waitPollIntervalMs`.
+Timer processing uses its own `timers.pollIntervalMs` setting.
 
 ---
 

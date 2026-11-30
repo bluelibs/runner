@@ -3,6 +3,7 @@ import type { IResource } from "../../../defs";
 import { Logger } from "../../../models/Logger";
 import type { Serializer } from "../../../serializer";
 import { MemoryEventBus } from "../bus/MemoryEventBus";
+import { PostgresEventBus } from "../bus/PostgresEventBus";
 import { RedisEventBus } from "../bus/RedisEventBus";
 import {
   createRunnerDurableRuntime,
@@ -42,10 +43,15 @@ export type PostgresDurableResourceConfig = Omit<
   >;
   /** Optional explicit SQL namespace override. */
   store?: { namespace?: string };
-  /** Optional Redis connection for cluster-wide event-bus notifications. */
+  /** Optional Redis connection that takes precedence over PostgreSQL notifications. */
   redis?: { url: string };
-  /** Optional Redis event-bus prefix override. */
-  eventBus?: { prefix?: string };
+  /** Cross-process notification settings. */
+  eventBus?: {
+    /** Optional Redis event-bus prefix override. */
+    prefix?: string;
+    /** Set to false to use local notifications when Redis is omitted. */
+    postgres?: false;
+  };
   /** Optional serializer resource used for persisted records and bus payloads. */
   serializer?: DurableSerializerResource;
   /** Optional RabbitMQ queue settings matching `redisWorkflow`. */
@@ -126,6 +132,18 @@ export const postgresDurableResource = r
           })
         : undefined;
 
+    const storeNamespace = storeConfig?.namespace ?? isolation.namespace;
+    const postgresBus =
+      !redis &&
+      eventBusConfig?.postgres !== false &&
+      (!postgres.pool || postgres.connectionString || postgres.poolConfig)
+        ? new PostgresEventBus({
+            namespace: storeNamespace,
+            connectionString: postgres.connectionString,
+            poolConfig: postgres.poolConfig,
+            logger: durableLogger.with({ source: "durable.bus.postgres" }),
+          })
+        : undefined;
     const eventBus = redis
       ? new RedisEventBus({
           redis: redis.url,
@@ -133,19 +151,24 @@ export const postgresDurableResource = r
           logger: durableLogger.with({ source: "durable.bus.redis" }),
           serializer,
         })
-      : new MemoryEventBus({
+      : (postgresBus ??
+        new MemoryEventBus({
           logger: durableLogger.with({ source: "durable.bus.memory" }),
-        });
+        }));
 
     const runtimeConfig: RunnerDurableRuntimeConfig = {
       ...runtimeConfigInput,
       logger: durableLogger,
       store: new PostgresStore({
         ...postgres,
-        namespace: storeConfig?.namespace ?? isolation.namespace,
+        namespace: storeNamespace,
         serializer,
       }),
       eventBus,
+      wait: {
+        defaultPollIntervalMs:
+          config.wait?.defaultPollIntervalMs ?? (postgresBus ? 5_000 : 500),
+      },
       queue,
       roles: {
         ...config.roles,
