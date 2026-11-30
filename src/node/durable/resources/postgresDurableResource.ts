@@ -11,12 +11,15 @@ import {
 } from "../core/createRunnerDurableRuntime";
 import type { DurableResource } from "../core/DurableResource";
 import { disposeDurableService } from "../core/DurableService";
-import { RabbitMQQueue } from "../queue/RabbitMQQueue";
 import {
   PostgresStore,
   type PostgresStoreConfig,
 } from "../store/PostgresStore";
 import { durableRuntimeTag } from "../tags/durableRuntime.tag";
+import {
+  createDurableQueue,
+  type PostgresWorkflowQueueConfig,
+} from "./createDurableQueue";
 import { deriveDurableIsolation } from "./isolation";
 
 type DurableSerializerResource = IResource<
@@ -54,17 +57,8 @@ export type PostgresDurableResourceConfig = Omit<
   };
   /** Optional serializer resource used for persisted records and bus payloads. */
   serializer?: DurableSerializerResource;
-  /** Optional RabbitMQ queue settings matching `redisWorkflow`. */
-  queue?: {
-    enabled?: boolean;
-    url: string;
-    consume?: boolean;
-    name?: string;
-    deadLetter?: string;
-    quorum?: boolean;
-    messageTtl?: number;
-    prefetch?: number;
-  };
+  /** Optional RabbitMQ or Redis Streams transport for workflow dispatch. */
+  queue?: PostgresWorkflowQueueConfig;
 };
 
 /** Context retained by {@link postgresDurableResource} for graceful cooldown and disposal. */
@@ -106,7 +100,10 @@ export const postgresDurableResource = r
       namespace: configuredNamespace ?? this.id,
       busPrefix: eventBusConfig?.prefix,
       queueName: config.queue?.name,
-      deadLetterQueueName: config.queue?.deadLetter,
+      deadLetterQueueName:
+        config.queue?.transport === "redis-streams"
+          ? undefined
+          : config.queue?.deadLetter,
     });
     const baseLogger =
       config.logger ??
@@ -118,19 +115,7 @@ export const postgresDurableResource = r
       });
     const durableLogger = baseLogger.with({ source: "durable.postgres" });
 
-    const queue =
-      config.queue && config.queue.enabled !== false
-        ? new RabbitMQQueue({
-            url: config.queue.url,
-            prefetch: config.queue.prefetch,
-            queue: {
-              name: isolation.queueName,
-              quorum: config.queue.quorum,
-              deadLetter: isolation.deadLetterQueueName,
-              messageTtl: config.queue.messageTtl,
-            },
-          })
-        : undefined;
+    const queue = createDurableQueue(config.queue, isolation, durableLogger);
 
     const storeNamespace = storeConfig?.namespace ?? isolation.namespace;
     const postgresBus =

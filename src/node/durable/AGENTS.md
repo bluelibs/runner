@@ -20,7 +20,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `bridge/`: durable event policy, per-run dispatch, persisted hook plans, compensation recovery, and parent linkage.
 - `core/`: service/resource/context/operator facades, typed interfaces, and focused managers.
 - `store/`: durable records, indexes, waiters, schedules, snapshots, SQL adapters (`SqliteStore`, `PostgresStore`), and lock ownership.
-- `queue/`: memory and RabbitMQ execution delivery; delegates shared transport to `../queue/`.
+- `queue/`: memory, RabbitMQ, and Redis Streams execution delivery. RabbitMQ delegates shared transport to `../queue/`. Redis Streams owns one stream and consumer group per queue.
 - `bus/`: memory, Redis pub/sub, PostgreSQL result and command wake-ups, and no-op notifications.
 - `resources/`: built-in backend composition (`memoryWorkflow`, `redisWorkflow`, `sqliteWorkflow`, `postgresWorkflow`), isolation defaults, and shutdown abort hook.
 - `tags/`: workflow key/admission/signal metadata and durable runtime discovery.
@@ -40,6 +40,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Store records determine correctness; bus messages wake waiters and do not replace durable state.
 - PostgreSQL wake-ups use a dedicated session scoped to the store namespace. Keep the poll fallback independent of listener health. Database notifications may trigger reads only. Remote cancellation and pause still use the shared store fallback.
 - Queue creation and queue consumption are separate settings; built-ins consume only with `queue.consume: true`.
+- Redis Streams settlement and renewal check the current Redis delivery owner atomically. Reclaim preserves broker attempts across workers, and graceful cooldown leaves in-flight deliveries renewable until draining.
 - Runner integration owns an `AsyncLocalStorage` per durable runtime, not one process-wide workflow context.
 - Cooldown stops admission/consumers before disposal drains and tears down backends.
 - Audit emission is best effort and must not change workflow correctness.

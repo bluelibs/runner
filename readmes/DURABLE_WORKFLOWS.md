@@ -1323,6 +1323,37 @@ const durableRegistration = durable.with({
 
 Resource IDs derive key prefixes. Use different `.fork("id")` values to run multiple durable apps on the same Redis/RabbitMQ.
 
+### Redis Streams Queue
+
+Both `redisWorkflow` and `postgresWorkflow` support Redis Streams for work
+dispatch. Redis Streams delivery requires Redis 6.2 or later. Existing queue
+configurations continue to select RabbitMQ by default.
+
+```ts
+const durable = resources.redisWorkflow.fork("app-durable");
+
+const durableRegistration = durable.with({
+  redis: { url: process.env.REDIS_URL! },
+  queue: { transport: "redis-streams", consume: true },
+  timers: { enabled: true },
+  recovery: { onStartup: true },
+});
+```
+
+The Redis preset defaults the queue connection to the store's Redis URL.
+For `postgresWorkflow`, provide the Redis URL under
+`queue: { transport: "redis-streams", url, consume: true }`. PostgreSQL still
+stores executions and timers and can notify result waiters directly.
+
+Give API and worker replicas the same queue name and namespace. Enable
+`queue.consume` only on workers. Each consumer processes one delivery at a
+time. It renews the delivery while running and can reclaim a delivery
+abandoned by another consumer. Set `queue.visibilityTimeoutMs` to tune the
+reclaim window, which defaults to 30 seconds. The adapter removes settled
+entries from its stream, so reserve that key for Runner's consumer group.
+Use startup recovery or continuous recovery to find orphaned executions
+when a broker loses dispatch messages.
+
 ### SQLite Backend (Single-Process)
 
 `resources.sqliteWorkflow` (`SqliteStore`) persists durable state in Node >= 22 using built-in `node:sqlite` (`WAL` mode + serialized immediate write transactions) with zero external packages:
@@ -1358,7 +1389,7 @@ a caller-provided `PgPoolLike`, pass `postgres.connectionString` or `postgres.po
 alongside it to configure the listener separately. A pool-only configuration uses
 local notifications and store polling. Set `eventBus: { postgres: false }` to opt
 out, or set `redis: { url }` to select Redis Pub/Sub. Configure `queue` independently
-to hand execution off to RabbitMQ workers.
+to hand execution off to RabbitMQ or Redis Streams workers.
 
 Waiters re-read the store when notified and fall back to polling every
 5 seconds with native notifications, or every 500 ms with the other bus options.

@@ -516,7 +516,11 @@ export interface IDurableService {
 }
 
 export interface IDurableExecutionProcessor {
-  processExecution(executionId: string): Promise<void>;
+  /** Runs an attempt. Reclaimed deliveries can wait for the previous execution lease to expire. */
+  processExecution(
+    executionId: string,
+    options?: { waitForLease?: true },
+  ): Promise<void>;
 
   /**
    * Marks an execution as terminally failed when queue delivery attempts are

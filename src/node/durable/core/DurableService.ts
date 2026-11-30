@@ -573,8 +573,12 @@ export class DurableService implements IDurableService {
     await this.executionManager.recoverExecution(executionId);
   }
 
-  async processExecution(executionId: string): Promise<void> {
-    return this.executionManager.processExecution(executionId);
+  /** @internal Runs the attempt dispatched by a durable worker. */
+  async processExecution(
+    executionId: string,
+    options?: { waitForLease?: true },
+  ): Promise<void> {
+    return this.executionManager.processExecution(executionId, options);
   }
 
   async failExecutionDeliveryExhausted(

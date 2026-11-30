@@ -165,7 +165,11 @@ export class DurableWorker {
     }
 
     const executionId = this.requireExecutionId(message);
-    await this.service.processExecution(executionId);
+    if (message.reclaimed) {
+      await this.service.processExecution(executionId, { waitForLease: true });
+    } else {
+      await this.service.processExecution(executionId);
+    }
   }
 
   private extractExecutionId(payload: unknown): string | null {

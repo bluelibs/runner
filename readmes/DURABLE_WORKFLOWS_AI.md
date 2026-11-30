@@ -650,6 +650,13 @@ fails fast at startup if that contract is missing.
 
 **Rule**: RabbitMQ makes it fast; Redis makes it correct.
 
+### Redis Streams Dispatch
+
+- Select `queue: { transport: "redis-streams", consume: true }` with `redisWorkflow`. The store Redis URL is used unless the queue has its own `url`.
+- With `postgresWorkflow`, also set `queue.url` to the Redis endpoint. PostgreSQL still owns workflow state, timers, and its native result notifications.
+- Redis 6.2+ is required. Each worker consumes one delivery at a time and renews active delivery claims. Abandoned entries are reclaimed after `queue.visibilityTimeoutMs` (default 30000). Use an exclusive stream key for each durable namespace.
+- Omit `consume` on submit-only replicas. Existing queue configs default to RabbitMQ.
+
 ## SQL Backends (`sqliteWorkflow` & `postgresWorkflow`)
 
 - **SQLite (single-process, Node >= 22 built-in `node:sqlite`)**:

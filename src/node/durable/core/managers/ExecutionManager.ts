@@ -257,8 +257,11 @@ export class ExecutionManager {
     );
   }
 
-  async processExecution(executionId: string): Promise<void> {
-    await this.attemptRunner.processExecution(executionId);
+  async processExecution(
+    executionId: string,
+    options?: { waitForLease?: true },
+  ): Promise<void> {
+    await this.attemptRunner.processExecution(executionId, options);
   }
 
   async kickoffExecution(executionId: string): Promise<void> {

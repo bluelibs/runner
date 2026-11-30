@@ -47,6 +47,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Step saturation saves a retry timer and releases workflow admission; interrupted callbacks stop renewal and retain numeric capacity until settlement or lease expiry, including execution-lock loss.
 - `durable-context/DurableContext.stepAttempt.ts` journals step retry consumption by workflow attempt so concurrency replay preserves its budget. Obsolete fixed-window grants defer, and callback entry checks expiry synchronously before user code.
 - Renew and check ownership around long-running work; do not commit after a lease is lost.
+- Reclaimed queue deliveries can wait up to one execution lease window before processing, since broker ownership can move before the previous worker's store lease expires.
 - `ExecutionAttemptRunner` passes an execution-owned store through async-local attempt scope; built-in stores atomically fence mutations. Root lease acquisition/heartbeat, operator calls, and external signal delivery remain independent. Continuous recovery requires ownership plus indexed metadata/timer inspection and renewable locks.
 - New executions record separate ordered operation metadata when supported; legacy executions do not fabricate missing history. Reset/export require source ownership, and reset only cuts a completed, non-overlapping prefix.
 - Explicit versions are pinned across resume/restart/timers/signals; continue-as-new retains the version unless it requests an upgrade. Unversioned addressing remains unchanged.
