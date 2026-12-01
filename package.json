@@ -150,7 +150,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/amqplib": "^0.10.7",
+    "@types/amqplib": "^2.2.1",
     "@types/benchmark": "^2.1.5",
     "@types/busboy": "^1.5.4",
     "@types/jest": "^30.0.0",
