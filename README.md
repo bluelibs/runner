@@ -20,10 +20,10 @@ The goal is simple: keep dependencies explicit, keep lifecycle predictable, and 
 
 Runner follows a simple support policy so teams can plan upgrades without guesswork.
 
-- **`6.x`**: actively maintained. New features, improvements, bug fixes, and documentation updates land here first.
-- **`5.x`**: LTS through **December 31, 2026**. Critical fixes and important maintenance can continue there, but new development is focused on `6.x`.
+- New features, improvements, bug fixes, and documentation updates land on the current major line first.
+- **`5.x`**: LTS through **December 31, 2026** for critical fixes and important maintenance.
 
-If you are starting a new project, use `6.x`.
+If you are starting a new project, use the latest stable release.
 If you are on `5.x`, you have a stable upgrade window through the end of 2026.
 
 See [Support & Release Policy](./readmes/ENTERPRISE.md) for the full versioning and support policy.
