@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 7.0.0 (unreleased)
+## 7.0.0
 
 ### Durable Workflows
 
