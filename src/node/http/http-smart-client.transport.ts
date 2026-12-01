@@ -174,7 +174,8 @@ export async function postMultipart(
   const boundary = `runner-${Date.now().toString(36)}-${Math.random()
     .toString(36)
     .slice(2)}`;
-  const body = encodeMultipart(manifestText, files, boundary);
+  const upload = encodeMultipart(manifestText, files, boundary);
+  const { body } = upload;
   const { lib, requestOptions } = prepareNodeRequest(
     cfg,
     url,
@@ -185,31 +186,51 @@ export async function postMultipart(
     await cfg.onRequest({ url, headers: requestOptions.headers });
   }
 
-  return await new Promise<{ stream: Readable; res: http.IncomingMessage }>(
-    (resolve, reject) => {
-      const { cleanup, resolveOnce, rejectOnce } = createSettledCallbacks(
-        resolve,
-        reject,
-      );
-      const req = lib.request(requestOptions, (res) =>
-        resolveOnce({ stream: res, res }),
-      );
-      req.on("error", (error) =>
-        rejectOnce(toRequestRejectionError(error, signal?.aborted ?? false)),
-      );
-      attachRequestAbort(req, cleanup, signal);
-      // Resolving with headers hands the response body to the caller.
-      req.once("close", attachRequestTimeout(req, url, cfg.timeoutMs));
-      // Upload-body failures are not network failures: reject them raw instead
-      // of routing through the request normalizer, and destroy bare so no
-      // 'error' event double-reports them.
-      body.on("error", (e) => {
-        req.destroy();
-        rejectOnce(e);
+  const { res, endUploadRequest } = await new Promise<{
+    res: http.IncomingMessage;
+    endUploadRequest: () => void;
+  }>((resolve, reject) => {
+    const { cleanup, resolveOnce, rejectOnce } = createSettledCallbacks(
+      resolve,
+      reject,
+    );
+    const req = lib.request(requestOptions, (res) => {
+      resolveOnce({
+        res,
+        endUploadRequest() {
+          if (!stopUpload()) return;
+          body.unpipe(req);
+          if (!req.destroyed) req.end();
+        },
       });
-      body.pipe(req);
-    },
-  );
+    });
+    const destroyRequest = () => req.destroy();
+    const stopUpload = () => {
+      // A cancellation from us must leave an obtained response available.
+      body.off("error", destroyRequest);
+      return upload.stop();
+    };
+    req.on("error", (error) =>
+      rejectOnce(toRequestRejectionError(error, signal?.aborted ?? false)),
+    );
+    // Resolving with headers hands the response body to the caller.
+    const detachTimeout = attachRequestTimeout(req, url, cfg.timeoutMs);
+    req.once("close", () => {
+      detachTimeout();
+      stopUpload();
+    });
+    attachRequestAbort(req, cleanup, signal);
+    // Upload-body failures are not network failures: reject them raw instead
+    // of routing through the request normalizer, and destroy bare so no
+    // 'error' event double-reports them.
+    body.on("error", destroyRequest);
+    body.on("error", rejectOnce);
+    body.pipe(req);
+  });
+  // An HTTP rejection can arrive while a producer is still supplying bytes.
+  // End the upload without destroying the response that carries the failure.
+  if ((res.statusCode ?? 0) >= 400) endUploadRequest();
+  return { stream: res, res };
 }
 
 export async function postOctetStream(
@@ -297,17 +318,15 @@ export function parseMaybeJsonResponse<T = any>(
     });
   }
   if (statusCode >= 400) {
-    if (typeof (res as { resume?: () => void }).resume === "function") {
-      (res as { resume: () => void }).resume();
-    }
-    return Promise.reject(
-      toHttpStatusError({
-        statusCode,
-        retryAfterMs: parseRetryAfterMs(res.headers["retry-after"]),
-        statusMessage: res.statusMessage,
-        contentType,
-      }),
-    );
+    const error = toHttpStatusError({
+      statusCode,
+      retryAfterMs: parseRetryAfterMs(res.headers["retry-after"]),
+      statusMessage: res.statusMessage,
+      contentType,
+    });
+    // A rejected stream has no caller to stop an open-ended error body.
+    res.destroy();
+    return Promise.reject(error);
   }
   return Promise.resolve(res as Readable);
 }

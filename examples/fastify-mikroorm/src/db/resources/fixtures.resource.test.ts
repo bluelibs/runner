@@ -1,3 +1,4 @@
+import { resources } from "@bluelibs/runner";
 import { buildTestRunner, testOrmConfig } from "#/general/test/utils";
 import { db } from "./db.resource";
 import { fixtures } from "./fixtures.resource";
@@ -20,6 +21,7 @@ describe("fixtures resource", () => {
         db: dbRes,
         logger,
         auth,
+        env: { NODE_ENV: "test" },
       });
       expect(result).toBe(false);
       expect(logger.warn).toHaveBeenCalled();
@@ -46,6 +48,7 @@ describe("fixtures resource", () => {
         db: dbRes,
         logger,
         auth,
+        env: { NODE_ENV: "development" },
       });
       expect(seeded).toBe(true);
 
@@ -65,12 +68,41 @@ describe("fixtures resource", () => {
         db: dbRes,
         logger,
         auth,
+        env: { NODE_ENV: "development" },
       });
       expect(skipped).toBe(true);
       const usersAfter = await em.find(User, {});
       const postsAfter = await em.find(Post, {});
       expect(usersAfter).toHaveLength(3);
       expect(postsAfter).toHaveLength(6);
+    } finally {
+      await rr.dispose();
+    }
+  });
+
+  it("leaves an empty production database unseeded", async () => {
+    const rr = await buildTestRunner({
+      register: [db, authResource],
+      overrides: [testOrmConfig],
+    });
+    try {
+      const database = rr.getResourceValue(db);
+      await database.orm.getSchemaGenerator().createSchema();
+
+      if (!fixtures.init) throw new Error("Missing fixtures initializer");
+      const seeded = await fixtures.init(
+        undefined,
+        {
+          db: database,
+          logger: rr.getResourceValue(resources.logger),
+          auth: rr.getResourceValue(authResource),
+          env: { NODE_ENV: "production" },
+        },
+        undefined,
+      );
+
+      expect(seeded).toBe(false);
+      expect(await database.em().count(User, {})).toBe(0);
     } finally {
       await rr.dispose();
     }

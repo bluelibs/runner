@@ -43,7 +43,7 @@
 
 ## Overview
 
-The Runner remote lanes HTTP protocol enables remote invocation of tasks and RPC-style event emission across processes (e.g., Node server to browser or CLI) using standard HTTP. It is stateless, extensible, and optimized for Runner's dependency injection, middleware, and validation model.
+The Runner remote lanes HTTP protocol enables remote invocation of tasks and RPC-style event emission across processes (e.g., Node server to browser or CLI) using standard HTTP. Ordinary calls are stateless. Replay-protected bindings use a durable receipt to authorize execution.
 
 ### Goals
 
@@ -101,12 +101,30 @@ Task requests wrap payloads as `{ input: <value> }`. Event requests use `{ paylo
 
 Custom JWT signers compute the RPC payload hash as SHA-256 encoded in base64url. The input is the UTF-8 encoding of `"\0runner.rpc.json\0" + bodyByteLength + ":" + bodyText + contextHeader`, with the decimal byte count of the JSON body and an empty string when the context header is absent.
 
+For a binding with `replayProtection: true`, the producer adds
+`x-runner-rpc-request-id` as `<epoch-milliseconds>.<lowercase-UUIDv4>`. The signed
+hash uses the UTF-8 encoding of
+`"\0runner.rpc.json.request\0" + bodyByteLength + ":" + bodyText + contextByteLength + ":" + contextHeader + requestId`.
+Both byte lengths are decimal integers. Retries reuse the exact body, context,
+request ID and token for the call.
+
+The serving profile uses an atomic, durable receipt store to check the window
+and claim the ID after HTTP and lane authorization and before deserialization.
+The window starts 30 seconds before the ID timestamp and closes five minutes
+after it. The store's clock supplies the admission time. An authenticated duplicate receives
+`409 RPC_REQUEST_DUPLICATE`, a conflicting receipt receives
+`409 RPC_REQUEST_ID_CONFLICT`, and a failed or uncertain store claim receives
+`503 RPC_RECEIPT_UNAVAILABLE`. Runner's default retry classifier treats these structured receipt outcomes as terminal. The receiver keeps receipts through the window
+and never returns a cached task result. A malformed ID or a request outside the
+window receives `401 UNAUTHORIZED`.
+
 ### Header Reference
 
 | Header                   | Direction         | Required                                 | Description                                                                                                                                                                                                                                                                |
 | ------------------------ | ----------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `x-runner-token`         | client -> server  | Yes (unless `auth.allowAnonymous: true`) | Authentication token. Header name can be overridden by `auth.header`.                                                                                                                                                                                                      |
 | `x-runner-request-id`    | client <-> server | Optional                                 | Correlation id. Server accepts valid incoming ids and otherwise generates one; response echoes final id.                                                                                                                                                                   |
+| `x-runner-rpc-request-id` | client -> server | For replay-protected RPC bindings | Signed identity for atomic receipt admission. |
 | `x-runner-context`       | client -> server  | Optional                                 | Serializer-encoded async-context map. Server restores only registered contexts and applies lane/exposure async-context policy (lane `asyncContexts` allowlist defaults to none; legacy `allowAsyncContext` bridge can temporarily allow all). Invalid entries are ignored. |
 | `content-type`           | client -> server  | Recommended                              | Request mode selector (`application/json`, `multipart/form-data`, `application/octet-stream`). If omitted, the server falls back to the JSON path.                                                                                                                       |
 | `X-Content-Type-Options` | server -> client  | Always                                   | Security header set to `nosniff`.                                                                                                                                                                                                                                          |
@@ -130,6 +148,8 @@ Custom JWT signers compute the RPC payload hash as SHA-256 encoded in base64url.
   | 403 | FORBIDDEN | Exposure not enabled or id not in allow-list. |
   | 404 | NOT_FOUND | Task/event not found (after allow-list checks). |
   | 405 | METHOD_NOT_ALLOWED | Non-POST (except discovery). |
+  | 409 | RPC_REQUEST_DUPLICATE | The receiver has already claimed this authenticated request. |
+  | 409 | RPC_REQUEST_ID_CONFLICT | An authenticated request ID identifies a different target or digest. |
   | 413 | PAYLOAD_TOO_LARGE | JSON/multipart exceeded configured limits. |
   | 415 | UNSUPPORTED_MEDIA_TYPE | A JWT-authenticated task received a multipart or raw streaming request. |
   | 499 | REQUEST_ABORTED | Client aborted/closed the request. |
@@ -137,6 +157,7 @@ Custom JWT signers compute the RPC payload hash as SHA-256 encoded in base64url.
   | 500 | STREAM_ERROR | Multipart stream error (sanitized). |
   | 500 | MISSING_FILE_PART | Expected file not in multipart. |
   | 500 | AUTH_NOT_CONFIGURED | No auth is configured and `allowAnonymous` is not enabled. |
+  | 503 | RPC_RECEIPT_UNAVAILABLE | The receiver could not confirm a durable receipt claim. |
 - **Logging**: Server logs errors through the logger resource (`resources.logger`, for example `exposure.task.error`), plus auth failures.
 - **Correlation ID**: Requests carry/receive `x-runner-request-id` (generated when absent) for end-to-end tracing.
 - **Security headers**: RPC lanes HTTP exposure sets `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` on responses.

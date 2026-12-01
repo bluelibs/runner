@@ -40,7 +40,7 @@ function setup() {
     executionId: execution.id,
     reason: "advisory",
   };
-  return { store, controller, execution, notice };
+  return { store, controller, execution, notice, logger };
 }
 
 describe("durable attempt control authority", () => {
@@ -183,6 +183,50 @@ describe("durable attempt control authority", () => {
       }
     },
   );
+
+  it("reuses the poller started while the registration warning is pending", async () => {
+    const { store, controller, execution, notice, logger } = setup();
+    await store.saveExecution(execution);
+    await controller.startListener();
+
+    let finishWarning!: () => void;
+    const pendingWarning = new Promise<void>((resolve) => {
+      finishWarning = resolve;
+    });
+    let startedWarning!: () => void;
+    const warningStarted = new Promise<void>((resolve) => {
+      startedWarning = resolve;
+    });
+    jest.spyOn(logger, "warn").mockImplementationOnce(async () => {
+      startedWarning();
+      await pendingWarning;
+    });
+    jest
+      .spyOn(store, "getExecution")
+      .mockRejectedValueOnce(new Error("registration read unavailable"))
+      .mockRejectedValueOnce(new Error("notice read unavailable"));
+
+    jest.useFakeTimers();
+    const registering = controller.registerAttemptCancellation({
+      executionId: execution.id,
+    });
+    try {
+      await warningStarted;
+      await publishExecutionCancellationRequested(notice);
+      expect(jest.getTimerCount()).toBe(1);
+
+      finishWarning();
+      const attempt = await registering;
+      expect(jest.getTimerCount()).toBe(1);
+      attempt.stop();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      finishWarning();
+      (await registering).stop();
+      jest.useRealTimers();
+      await controller.stopListener();
+    }
+  });
 
   it("keeps polling for legitimate control when reading a live wakeup fails", async () => {
     const { store, controller, execution, notice } = setup();

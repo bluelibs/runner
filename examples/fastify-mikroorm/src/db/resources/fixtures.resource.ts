@@ -4,6 +4,7 @@ import { User } from "./entities/user.entity";
 import { Post } from "./entities/post.entity";
 import { randomUUID } from "crypto";
 import { auth as authResource } from "#/users/resources/auth.resource";
+import { env } from "../../general/resources/env.resource";
 
 export const fixtures = r
   .resource("fixtures")
@@ -12,8 +13,12 @@ export const fixtures = r
     description:
       "Seed initial user and post data for development and testing environments",
   })
-  .dependencies({ db, logger: resources.logger, auth: authResource })
-  .init(async (_, { db, logger, auth }) => {
+  .dependencies({ db, logger: resources.logger, auth: authResource, env })
+  .init(async (_, { db, logger, auth, env }) => {
+    if (env.NODE_ENV !== "development" && env.NODE_ENV !== "test") {
+      return false;
+    }
+
     const em = db.em();
 
     // Only seed when there are no users

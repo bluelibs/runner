@@ -1,7 +1,8 @@
-import type {
-  DurableSignalRecord,
-  DurableSignalWaiter,
-  StepResult,
+import {
+  isExecutionTerminal,
+  type DurableSignalRecord,
+  type DurableSignalWaiter,
+  type StepResult,
 } from "../../core/types";
 import { parseSignalState } from "../../core/utils";
 import { cloneSignalRecord, cloneSignalWaiter } from "./shared";
@@ -124,6 +125,11 @@ export async function commitSignalDelivery(
   },
 ): Promise<boolean> {
   return await runtime.withSignalStateMutation(() => {
+    const execution = runtime.executions.get(params.executionId);
+    if (!execution || isExecutionTerminal(execution.status)) {
+      return { result: false, changed: false };
+    }
+
     const currentStep = runtime.stepResults
       .get(params.executionId)
       ?.get(params.stepId);

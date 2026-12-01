@@ -2,7 +2,6 @@ import type { IncomingMessage } from "http";
 import type { IRpcLaneDefinition, RemoteLaneBindingAuth } from "../../defs";
 import { jsonErrorResponse } from "../exposure/httpResponse";
 import type { JsonResponse } from "../exposure/types";
-import { readContextHeader } from "../exposure/handlers/contextWrapper";
 import type { RpcLanesResourceConfig } from "./types";
 import {
   assertRemoteLaneSignerConfigured,
@@ -107,10 +106,18 @@ export function buildRpcLaneAuthHeaders(options: {
 export function hashRpcLaneJsonBody(
   bodyText: string,
   contextHeader?: string,
+  requestId?: string,
 ): string {
   // The domain starts with a byte excluded from JSON text and HTTP headers,
   // so older, unframed tokens cannot authorize requests in either mode.
   const bodyLength = Buffer.byteLength(bodyText);
+  if (requestId !== undefined) {
+    const context = contextHeader ?? "";
+    const contextLength = Buffer.byteLength(context);
+    return hashRemoteLanePayload(
+      `\0runner.rpc.json.request\0${bodyLength}:${bodyText}${contextLength}:${context}${requestId}`,
+    );
+  }
   return hashRemoteLanePayload(
     `\0runner.rpc.json\0${bodyLength}:${bodyText}${contextHeader ?? ""}`,
   );
@@ -121,9 +128,7 @@ export function authorizeRpcLaneRequest(
   lane: IRpcLaneDefinition,
   bindingAuth: RemoteLaneBindingAuth | undefined,
   target: Pick<RemoteLaneTokenTarget, "kind" | "targetId">,
-  options?: {
-    bodyText?: string;
-  },
+  payloadHash?: string,
 ): JsonResponse | null {
   if (!bindingAuth || bindingAuth.mode === "none") {
     return null;
@@ -142,11 +147,7 @@ export function authorizeRpcLaneRequest(
       requiredCapability: "produce",
       expectedTarget: {
         ...target,
-        // A body check covers the original JSON and its async context header.
-        payloadHash:
-          options?.bodyText !== undefined
-            ? hashRpcLaneJsonBody(options.bodyText, readContextHeader(req))
-            : undefined,
+        payloadHash,
       },
     });
     return null;

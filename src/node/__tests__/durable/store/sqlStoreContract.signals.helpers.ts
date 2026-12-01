@@ -1,10 +1,12 @@
 import {
+  ExecutionStatus,
   MAX_QUEUED_SIGNALS_PER_KEY,
   MAX_SIGNAL_HISTORY_PER_KEY,
   type DurableSignalState,
 } from "../../../durable/core/types";
 import {
   contractT0,
+  makeSqlExecution,
   type SqlContractFactory,
 } from "./sqlStoreContract.exec.helpers";
 import { registerSqlWaitersContractTests } from "./sqlStoreContract.waiters.helpers";
@@ -168,6 +170,41 @@ export function registerSqlSignalContractTests(
             receivedAt: contractT0,
           }),
         ).rejects.toThrow();
+
+        const source = makeSqlExecution("legacy", {
+          status: ExecutionStatus.Running,
+        });
+        await store.saveExecution(source);
+        const queued = Array.from(
+          { length: MAX_QUEUED_SIGNALS_PER_KEY + 1 },
+          (_, index) => ({
+            id: `legacy-${index}`,
+            payload: index,
+            receivedAt: contractT0,
+          }),
+        );
+        await seedState(source.id, "sig", {
+          executionId: source.id,
+          signalId: "sig",
+          history: [],
+          queued,
+        });
+        await expect(
+          store.createContinuedExecution!({
+            priorExecution: {
+              ...source,
+              status: ExecutionStatus.ContinuedAsNew,
+              continuedAsExecutionId: "legacy-tip",
+            },
+            successorExecution: makeSqlExecution("legacy-tip"),
+          }),
+        ).resolves.toBe(true);
+        expect(
+          (await store.getSignalState("legacy-tip", "sig"))?.queued,
+        ).toEqual(queued);
+        expect((await store.getSignalState(source.id, "sig"))?.queued).toEqual(
+          [],
+        );
       } finally {
         await store.dispose!();
       }

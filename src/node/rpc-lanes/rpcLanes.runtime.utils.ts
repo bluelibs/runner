@@ -6,8 +6,12 @@ import { applyLocalSimulatedModeRouting } from "./rpcLanes.local-simulated";
 import { applyNetworkModeRouting } from "./rpcLanes.network";
 import { startRpcLanesExposure } from "./rpcLanes.exposure";
 import type { RpcLanesResourceConfig } from "./types";
+import type { RpcLaneRequestReceiptStore } from "./rpcLanes.replay.types";
 
-export type RpcLanesDependencies = NodeExposureDeps & Record<string, unknown>;
+export type RpcLanesDependencies = NodeExposureDeps &
+  Record<string, unknown> & {
+    requestReceiptStore?: RpcLaneRequestReceiptStore;
+  };
 
 export interface RpcLanesRuntimeContext {
   config: RpcLanesResourceConfig;

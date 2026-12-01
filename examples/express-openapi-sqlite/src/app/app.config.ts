@@ -25,7 +25,7 @@ export const appConfig = r
       host: process.env.HOST || "127.0.0.1",
       listen,
       jwtSecret: jwtSecret ?? randomBytes(32).toString("hex"),
-      adminUserId: process.env.ADMIN_USER_ID?.trim(),
+      adminUserId: process.env.ADMIN_USER_ID?.trim() || undefined,
     };
   })
   .build();

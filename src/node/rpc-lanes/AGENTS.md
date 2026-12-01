@@ -21,6 +21,7 @@ This layer wires runtime-owned definitions; it does not own generic task executi
 - [rpcLanes.local-simulated.ts](rpcLanes.local-simulated.ts): serializer/context boundary.
 - [rpcLanes.auth.ts](rpcLanes.auth.ts) and [rpcLanes.exposure.ts](rpcLanes.exposure.ts):
   request authorization and exposure startup.
+- [rpcLanes.replay.ts](rpcLanes.replay.ts): signed request IDs and durable receipt admission after HTTP and lane authorization.
 - [registerRpcLaneHttpPresets.ts](registerRpcLaneHttpPresets.ts): Node HTTP presets.
 
 ## Contracts To Preserve
@@ -40,6 +41,7 @@ This layer wires runtime-owned definitions; it does not own generic task executi
 - JSON auth hashes exact serialized request bodies and forwarded context headers.
   JWT-authenticated task calls require JSON on both client and server. Raw and
   multipart requests require a lane without binding-level JWT auth.
+- Optional replay protection signs a stable ID once per call, before retries. The receiving profile needs a shared durable receipt store that gates admission atomically using the signed time window. Keep claimed receipts through failures and worker loss.
 - Exposure uses a resolved serving policy, canonical endpoint ids, and the runtime's
   serializer/context registry. Close it through the resource lifecycle.
 

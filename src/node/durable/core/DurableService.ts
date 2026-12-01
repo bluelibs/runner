@@ -190,7 +190,8 @@ export class DurableService implements IDurableService {
       config.queue,
       config.execution?.maxAttempts ?? 3,
       {
-        processExecution: (id) => this.executionManager.processExecution(id),
+        processExecution: (id, options) =>
+          this.executionManager.processExecution(id, options),
         resolveTask: (workflowKey, version) =>
           this.taskRegistry.find(workflowKey, version),
       },

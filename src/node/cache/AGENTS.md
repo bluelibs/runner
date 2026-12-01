@@ -25,6 +25,12 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `clear()` targets one task cache; total-budget eviction can remove another task's entries.
 - Key/ref normalization uses the portable helpers; do not invent different adapter semantics.
 - Payloads pass through the configured serializer; missing/corrupt payloads clean tracked metadata.
+- Plain reference metadata is capped at 64 KiB and 1,024 entries before JSON
+  parsing and before writes. An entry whose refs exceed either ceiling is not
+  cached.
+- Ref-based invalidation confirms current forward refs before using inverse
+  memberships. Use a fresh shared prefix before serving traffic after an
+  upgrade if the old namespace may contain oversized ref metadata.
 - TTL supports Redis `setex` or `SET PX`, preserving millisecond options and required conversion.
 - Max-entry, max-count, max-size, and total-budget constraints retain their distinct meanings.
 - Replacing an entry adjusts prior references and sizes rather than double-counting them.

@@ -39,6 +39,7 @@ export type RpcLaneResolvedBinding = {
   allowAsyncContext: boolean;
   asyncContextAllowList: readonly string[] | undefined;
   auth: RpcLanesTopology["bindings"][number]["auth"];
+  replayProtection?: boolean;
   retry: ResolvedRpcLaneRetryPolicy;
 };
 
@@ -301,6 +302,7 @@ function resolveBindings(
       allowAsyncContext: asyncContextPolicy.allowAsyncContext,
       asyncContextAllowList: asyncContextPolicy.allowList,
       auth: binding.auth,
+      replayProtection: binding.replayProtection,
       retry: resolveRpcLaneRetryPolicy(binding.retry),
     });
   }

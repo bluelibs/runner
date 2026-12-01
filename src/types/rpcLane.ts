@@ -146,6 +146,8 @@ export interface IRpcLaneTopologyBinding {
   communicator: RpcLaneCommunicatorResource;
   allowAsyncContext?: boolean;
   auth?: RemoteLaneBindingAuth;
+  /** Require a signed request ID and a durable receipt on the receiving network profile. */
+  replayProtection?: boolean;
   /**
    * Transport-level retry policy for calls routed through this binding.
    * Omit for one attempt. Repeating a call can duplicate remote side effects.

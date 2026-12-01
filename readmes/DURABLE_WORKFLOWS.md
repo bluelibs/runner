@@ -115,6 +115,11 @@ Use `queue: { consume: true }` when testing production-like topology (signals, c
 This is designed for single-process local/dev workflows and crash-recovery testing.
 It does not turn the memory backend into a shared multi-node store, and it does not persist in-process `MemoryQueue` / `MemoryEventBus` subscribers.
 
+On Unix, keep snapshots in a trusted directory owned by the application user
+and writable only by that user. Before upgrading an existing deployment,
+restrict the snapshot file to its owner with `chmod 600` or move it into an
+owner-only directory. The store applies private file permissions on each write.
+
 `serializer` accepts a serializer resource definition, not a serializer instance.
 If omitted, durable workflows use Runner's built-in `resources.serializer`.
 When you need a different durable payload contract, register a fork such as
@@ -899,14 +904,20 @@ await durable.signal(executionId, Approved, { approvedBy: "admin@co.com" });
 | `waitForSignal(signal)`                | `{ kind: "signal", payload }`                          |
 | `waitForSignal(signal, { timeoutMs })` | `{ kind: "signal", payload }` \| `{ kind: "timeout" }` |
 
-### Signal Buffering
+### Signal Delivery
 
-Early-arriving signals are queued. When `waitForSignal()` is called:
+`durable.signal()` delivers to an already registered, matching waiter. It throws
+`errors.durableSignalNotWaitingError` if delivery is unavailable. Senders can
+retry once the execution reaches `waitForSignal()`. Accepted deliveries are
+recorded in execution-level history.
 
-1. Check for queued signals → consume oldest (FIFO)
-2. No queued signals → record waiter, suspend
+Workflows still consume any signals buffered before the upgrade in FIFO order.
 
-Signals are retained in execution-level history for observability.
+The store commits the accepted payload before dispatching the execution wake-up.
+Use durable recovery to redispatch an execution if a process stops between
+those operations. Custom stores implementing `commitSignalDelivery()` must
+verify that the execution is live and commit the step, signal history, and
+waiter and timeout cleanup together.
 
 ### Signal Contract
 
@@ -922,7 +933,7 @@ When `signals` is omitted, any signal ID is accepted (backwards compatible).
 
 ## Tracked Commands
 
-Use a command when a caller needs a durable result from a state change on a live workflow. Use a signal for queued information consumed by `waitForSignal()`.
+Use a command when a caller needs a durable result from a state change on a live workflow. Use a signal to deliver information to a registered `waitForSignal()` waiter.
 
 Assuming `durable` is your workflow resource, define and register an ordinary task:
 
@@ -1326,15 +1337,12 @@ Resource IDs derive key prefixes. Use different `.fork("id")` values to run mult
 ### RabbitMQ Delivery Authentication
 
 Set the same `queue.deliverySigningKey` on each producer and consumer to
-authorize RabbitMQ delivery exhaustion to mark the related execution failed.
-Use a shared secret of at least 32 bytes. When signing is enabled, workers
-accept only authenticated envelopes. Drain unsigned deliveries before enabling
-signing or replacing the key. Without signing, workers can process deliveries
-and the broker can dead-letter them, while the durable store retains execution
-state on delivery exhaustion. Use signing when other broker identities can
-publish to the queue. Restrict access to signed deliveries through RabbitMQ
-permissions, since a signature authenticates the producer and delivery fields
-without making the delivery single-use.
+authenticate RabbitMQ envelopes. Use a shared secret of at least 32 bytes.
+Drain unsigned deliveries before enabling signing or replacing the key.
+RabbitMQ can dead-letter exhausted deliveries. Enable durable recovery to
+redispatch abandoned executions. Workers check persisted retry deadlines
+before acting on RabbitMQ wake-ups. Use queue permissions to restrict who
+can submit or read deliveries.
 
 ### Redis Streams Queue
 
@@ -1729,8 +1737,8 @@ Available events:
 | Store is truth          | All state persists in `IDurableStore`. Queue/pub-sub are optimizations.             |
 | At-least-once execution | Executions retry on failure. Persisted step results are reused on replay.           |
 | Durable sleep           | Timers persist. Resume after process restart.                                       |
-| Signal buffering        | Early signals queue until workflow waits.                                           |
-| Signal bounds           | Queued backlog is capped per key (backpressure); history keeps newest 1000.         |
+| Signal delivery         | New signals require a matching waiter. Existing buffered signals drain in order.  |
+| Signal history          | Accepted deliveries are journaled per execution and signal ID.                     |
 | Recovery                | Startup/manual drains; optional continuous indexed orphan sweeps.                   |
 | Ownership               | Built-in stores atomically reject attempt writes after lease expiry or replacement. |
 

@@ -1,4 +1,6 @@
 import {
+  ExecutionStatus,
+  isExecutionTerminal,
   MAX_SIGNAL_HISTORY_PER_KEY,
   type DurableSignalRecord,
   type DurableSignalWaiter,
@@ -7,6 +9,11 @@ import {
 import type { RedisStoreRuntime } from "./RedisStore.runtime";
 import { createRedisSignalState } from "./RedisStore.signalState";
 import { encodeSignalRecord } from "./RedisStore.signalRecordCodec";
+
+const terminalStatusesLua = Object.values(ExecutionStatus)
+  .filter(isExecutionTerminal)
+  .map((status) => `["${status}"] = true`)
+  .join(", ");
 
 export async function upsertSignalWaiter(
   runtime: RedisStoreRuntime,
@@ -78,6 +85,19 @@ export async function commitSignalDelivery(
 ): Promise<boolean> {
   const result = await runtime.redis.eval(
     `
+      local executionPayload = redis.call("get", KEYS[9])
+      if not executionPayload then
+        return 0
+      end
+      local okExecution, execution = pcall(cjson.decode, executionPayload)
+      if not okExecution or type(execution) ~= "table" or type(execution.status) ~= "string" then
+        return "__error__:Corrupted durable execution payload"
+      end
+      local terminalStatuses = { ${terminalStatusesLua} }
+      if terminalStatuses[execution.status] then
+        return 0
+      end
+
       local stepPayload = redis.call("hget", KEYS[2], ARGV[1])
       if not stepPayload then
         return 0
@@ -129,7 +149,7 @@ export async function commitSignalDelivery(
 
       return 1
     `,
-    8,
+    9,
     runtime.signalKey(params.executionId, params.signalId),
     runtime.stepBucketKey(params.executionId),
     runtime.signalWaiterOrderKey(params.executionId, params.signalId),
@@ -138,6 +158,7 @@ export async function commitSignalDelivery(
     runtime.timersKey(),
     runtime.timersScheduleKey(),
     runtime.signalIdsKey(params.executionId),
+    runtime.executionKey(params.executionId),
     params.stepId,
     params.signalId,
     runtime.serializer.stringify(params.stepResult),

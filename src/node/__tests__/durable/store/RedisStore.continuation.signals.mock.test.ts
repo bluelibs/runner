@@ -1,8 +1,5 @@
 import type { Execution } from "../../../durable/core/types";
-import {
-  ExecutionStatus,
-  MAX_QUEUED_SIGNALS_PER_KEY,
-} from "../../../durable/core/types";
+import { ExecutionStatus } from "../../../durable/core/types";
 import { setupRedisStoreMock } from "../helpers/RedisStore.mock.helpers";
 
 const harness = setupRedisStoreMock();
@@ -104,15 +101,6 @@ describe("durable: RedisStore continuation signal backlog (mock)", () => {
 
     await expect(continueRoot()).rejects.toThrow(
       "kept racing new signal keys after 5 attempts",
-    );
-  });
-
-  it("surfaces a successor backlog overflow as the backlog error", async () => {
-    const { redisMock } = harness;
-    redisMock.eval.mockResolvedValueOnce("__backlog_full__:paid");
-
-    await expect(continueRoot()).rejects.toThrow(
-      String(MAX_QUEUED_SIGNALS_PER_KEY),
     );
   });
 

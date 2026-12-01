@@ -34,9 +34,8 @@ function assertQueueCapacity(
   executionId: string,
   signalId: string,
   queuedLength: number,
-  incomingCount = 1,
 ): void {
-  if (queuedLength + incomingCount > MAX_QUEUED_SIGNALS_PER_KEY) {
+  if (queuedLength >= MAX_QUEUED_SIGNALS_PER_KEY) {
     durableSignalBacklogExceededError.throw({
       executionId,
       signalId,
@@ -281,9 +280,6 @@ export async function transferQueuedSignalBacklogInTx(
   const backlogs = rows
     .map((row) => runtime.parse<DurableSignalState>(row.payload))
     .filter((state) => state.queued.length > 0);
-  if (backlogs.length === 0) return;
-
-  const targets = new Map<string, DurableSignalState>();
   for (const backlog of backlogs) {
     const target = await ensureSignalStateForUpdate(
       runtime,
@@ -291,18 +287,7 @@ export async function transferQueuedSignalBacklogInTx(
       toExecutionId,
       backlog.signalId,
     );
-    assertQueueCapacity(
-      toExecutionId,
-      backlog.signalId,
-      target.queued.length,
-      backlog.queued.length,
-    );
-    targets.set(backlog.signalId, target);
-  }
-
-  for (const backlog of backlogs) {
-    const target = targets.get(backlog.signalId)!;
-    target.queued.push(...backlog.queued);
+    target.queued = target.queued.concat(backlog.queued);
     backlog.queued = [];
     await writeSignalStateInTx(runtime, tx, target);
     await writeSignalStateInTx(runtime, tx, backlog);

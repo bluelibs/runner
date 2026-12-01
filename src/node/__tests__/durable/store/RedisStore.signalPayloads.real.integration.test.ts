@@ -67,7 +67,38 @@ function completedStep(stepId: string, result: unknown): StepResult {
       ).toEqual({ state: "completed", payload });
     });
 
+    it("keeps the waiter and journal unchanged after an execution closes", async () => {
+      await store.saveExecution(
+        execution("e1", ExecutionStatus.ContinuedAsNew),
+      );
+      const stepId = "__signal:paid";
+      await store.saveStepResult(
+        completedStep(stepId, { state: "waiting", signalId: "paid" }),
+      );
+      await store.upsertSignalWaiter({
+        executionId: "e1",
+        signalId: "paid",
+        stepId,
+        sortKey: "a",
+      });
+
+      await expect(
+        store.commitSignalDelivery({
+          executionId: "e1",
+          signalId: "paid",
+          stepId,
+          stepResult: completedStep(stepId, { state: "completed", payload }),
+          signalRecord: record("post-close"),
+        }),
+      ).resolves.toBe(false);
+      expect(await store.getSignalState("e1", "paid")).toBeNull();
+      expect((await store.peekNextSignalWaiter("e1", "paid"))?.stepId).toBe(
+        stepId,
+      );
+    });
+
     it("keeps delivered payloads exact across delivery and continuation", async () => {
+      await store.saveExecution(execution("e1", ExecutionStatus.Running));
       await store.saveStepResult(
         completedStep("__signal:paid", { state: "waiting", signalId: "paid" }),
       );
@@ -91,7 +122,6 @@ function completedStep(stepId: string, result: unknown): StepResult {
         (await store.getStepResult("e1", "__signal:paid"))?.result,
       ).toEqual({ state: "completed", payload });
 
-      await store.saveExecution(execution("e1", ExecutionStatus.Running));
       await store.bufferSignalRecord("e1", "paid", record("r2"));
       await store.createContinuedExecution({
         priorExecution: {

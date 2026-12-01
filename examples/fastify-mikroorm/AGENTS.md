@@ -98,7 +98,7 @@ export const getUserById = task({
   - Emit: `npm run db:migrate:create`
   - Apply: `npm run db:migrate:up`
   - Down: `npm run db:migrate:down`
-- Fixtures run via `src/db/resources/fixtures.resource.ts` the first time against an empty DB.
+- Fixtures in `src/db/resources/fixtures.resource.ts` seed empty databases in development and tests only.
 - Tests use in-memory SQLite overrides (`testOrmConfig`) so they are fast and hermetic.
 
 ## Testing Guidance

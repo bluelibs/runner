@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   durableExecutionInvariantError,
   durableQueueNotInitializedError,
@@ -15,10 +15,16 @@ import type {
   MessageHandler,
   QueueMessage,
 } from "../core/interfaces/queue";
+import { parseWorkflowAdmissionRetry } from "../core/workflowAdmissionBackoff";
+import {
+  signDispatch,
+  verifyDispatchSignature,
+} from "./rabbitMQDispatchSignature";
 
 const MAX_RABBITMQ_DELIVERY_BYTES = 64 * 1024;
 const deliveryPayloadShape = Match.ObjectIncluding({
   executionId: Match.NonEmptyString,
+  workflowAdmissionRetry: Match.Optional(Match.Any),
 });
 const deliveryType = Match.OneOf("execute", "resume", "schedule");
 const deliveryShape = Match.compile(
@@ -31,36 +37,25 @@ const deliveryShape = Match.compile(
     signature: Match.Optional(Match.RegExp(/^[a-f0-9]{64}$/)),
   }),
 );
+type DispatchPayload = { executionId: string; workflowAdmissionRetry?: number };
+
 type DispatchIdentity = Pick<
-  QueueMessage<{ executionId: string }>,
+  QueueMessage<DispatchPayload>,
   "id" | "type" | "payload" | "maxAttempts" | "createdAt"
 >;
 
-function signDelivery(
-  key: string,
-  queueName: string,
-  delivery: DispatchIdentity,
-): Buffer {
-  const descriptor = JSON.stringify([
-    "durable-dispatch-v1",
-    queueName,
-    delivery.id,
-    delivery.type,
-    delivery.payload.executionId,
-    delivery.maxAttempts,
-    delivery.createdAt.toISOString(),
-  ]);
-  return createHmac("sha256", key).update(descriptor).digest();
-}
-
-function signatureMatches(
-  signature: string | undefined,
-  expected: Buffer,
-): boolean {
-  return (
-    signature !== undefined &&
-    timingSafeEqual(Buffer.from(signature, "hex"), expected)
-  );
+function normalizeDispatchPayload(
+  payload: { executionId: string; workflowAdmissionRetry?: unknown },
+  type: QueueMessage["type"],
+): DispatchPayload {
+  const { executionId } = payload;
+  const workflowAdmissionRetry =
+    type === "resume"
+      ? parseWorkflowAdmissionRetry(payload.workflowAdmissionRetry)
+      : undefined;
+  return workflowAdmissionRetry === undefined
+    ? { executionId }
+    : { executionId, workflowAdmissionRetry };
 }
 
 export interface RabbitMQQueueConfig {
@@ -84,7 +79,7 @@ export interface RabbitMQQueueConfig {
   prefetch?: number;
   publishOptions?: Record<string, unknown>;
   publishConfirm?: boolean;
-  /** Shared producer/worker signing key. Required to authorize workflow failure on delivery exhaustion. */
+  /** Shared key that authenticates wake-ups across producers and workers. */
   deliverySigningKey?: string;
   /** Consumer-owned retry limit for unsigned deliveries. Defaults to three. */
   unsignedDeliveryMaxAttempts?: number;
@@ -93,7 +88,9 @@ export interface RabbitMQQueueConfig {
 }
 
 export class RabbitMQQueue implements IDurableQueue {
-  readonly canFailExecutionOnExhaustion: boolean;
+  /** A producer signature establishes origin, while a delivery can be replayed. */
+  readonly canFailExecutionOnExhaustion = false;
+  readonly isAdvisoryDispatch = true;
 
   private readonly queueName: string;
   private readonly deliverySigningKey: string | undefined;
@@ -105,7 +102,6 @@ export class RabbitMQQueue implements IDurableQueue {
     this.queueName =
       config.queue?.name ?? config.queueName ?? "durable_executions";
     this.deliverySigningKey = config.deliverySigningKey;
-    this.canFailExecutionOnExhaustion = this.deliverySigningKey !== undefined;
     if (
       this.deliverySigningKey !== undefined &&
       Buffer.byteLength(this.deliverySigningKey) < 32
@@ -170,17 +166,14 @@ export class RabbitMQQueue implements IDurableQueue {
     const delivery: DispatchIdentity = {
       id: parsed.id,
       type: parsed.type,
-      payload: { executionId: parsed.payload.executionId },
+      payload: normalizeDispatchPayload(parsed.payload, parsed.type),
       maxAttempts: parsed.maxAttempts,
       createdAt,
     };
     const key = this.deliverySigningKey;
     if (
       key &&
-      !signatureMatches(
-        parsed.signature,
-        signDelivery(key, this.queueName, delivery),
-      )
+      !verifyDispatchSignature(parsed.signature, key, this.queueName, delivery)
     ) {
       return null;
     }
@@ -218,11 +211,12 @@ export class RabbitMQQueue implements IDurableQueue {
     message: Omit<QueueMessage<T>, "id" | "createdAt" | "attempts">,
   ): Promise<string> {
     const id = randomUUID();
-    const { executionId } = check(message.payload, deliveryPayloadShape);
+    const type = check(message.type, deliveryType);
+    const payload = check(message.payload, deliveryPayloadShape);
     const fullMessage: DispatchIdentity = {
       id,
-      type: check(message.type, deliveryType),
-      payload: { executionId },
+      type,
+      payload: normalizeDispatchPayload(payload, type),
       maxAttempts: check(message.maxAttempts, Match.PositiveInteger),
       createdAt: new Date(),
     };
@@ -232,7 +226,7 @@ export class RabbitMQQueue implements IDurableQueue {
       attempts: 0,
       ...(key
         ? {
-            signature: signDelivery(key, this.queueName, fullMessage).toString(
+            signature: signDispatch(key, this.queueName, fullMessage).toString(
               "hex",
             ),
           }

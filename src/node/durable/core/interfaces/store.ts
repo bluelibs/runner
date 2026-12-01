@@ -142,9 +142,8 @@ export interface IDurableStore {
    * is dropped instead of overwriting the operator's decision.
    *
    * The same commit must move every queued signal record of the prior run
-   * onto the successor (same signal ids, FIFO order, respecting
-   * `MAX_QUEUED_SIGNALS_PER_KEY`), so no buffered signal is stranded on a
-   * closed run.
+   * onto the successor in FIFO order, including records that exceed the
+   * current enqueue limit.
    *
    * Optional for backward compatibility: existing custom stores keep
    * compiling and running without it. Using continue-as-new against a store
@@ -241,8 +240,8 @@ export interface IDurableStore {
     record: DurableSignalRecord,
   ): Promise<void>;
   /**
-   * Atomically appends a signal record to both the signal history and the
-   * queued FIFO used for replay when no waiter is currently ready to consume it.
+   * Legacy storage primitive that appends to both signal history and the queued FIFO.
+   * New service-level signals require a registered waiter.
    */
   bufferSignalRecord(
     executionId: string,
@@ -285,7 +284,8 @@ export interface IDurableStore {
     signalId: string,
   ): Promise<DurableSignalWaiter | null>;
   /**
-   * Atomically completes a live signal waiter by persisting the supplied step
+   * Atomically verifies the execution is still live and completes its
+   * registered signal waiter by persisting the supplied step
    * result, journaling the delivered signal, deleting the waiter, and cleaning
    * up the optional timeout timer. Returns false when the waiter/step no longer
    * matches an active waiting signal and the caller should re-check state.

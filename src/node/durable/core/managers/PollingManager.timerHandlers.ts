@@ -439,7 +439,7 @@ export async function handleExecutionTimer(params: {
     | {
         enqueue: (message: {
           type: "resume";
-          payload: { executionId: string };
+          payload: { executionId: string; workflowAdmissionRetry?: number };
           maxAttempts: number;
         }) => Promise<unknown>;
       }
@@ -455,18 +455,24 @@ export async function handleExecutionTimer(params: {
     return "not-execution-timer";
   }
 
+  const isAttemptRetry =
+    params.timer.type === TimerType.Retry && !params.timer.commandWakeup;
+  const workflowAdmissionRetry = isAttemptRetry
+    ? params.timer.workflowAdmissionRetry
+    : undefined;
+  const retryDispatch =
+    workflowAdmissionRetry === undefined ? {} : { workflowAdmissionRetry };
   if (params.queue) {
     await params.queue.enqueue({
       type: "resume",
-      payload: { executionId: params.timer.executionId },
+      payload: { executionId: params.timer.executionId, ...retryDispatch },
       maxAttempts: params.maxAttempts,
     });
   } else {
     // Admission can arm this timer before the current attempt releases its lease.
-    const options =
-      params.timer.type === TimerType.Retry && !params.timer.commandWakeup
-        ? { waitForLease: true }
-        : undefined;
+    const options = isAttemptRetry
+      ? { waitForLease: true, ...retryDispatch }
+      : undefined;
     const outcome = await params.processExecution(
       params.timer.executionId,
       options,

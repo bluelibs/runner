@@ -64,6 +64,19 @@ describe("isRetryableRemoteLaneError", () => {
     expect(isRetryableRemoteLaneError(transportError("UNKNOWN"))).toBe(false);
   });
 
+  it.each([
+    ["RPC_RECEIPT_UNAVAILABLE", 503],
+    ["RPC_REQUEST_DUPLICATE", 409],
+    ["RPC_REQUEST_ID_CONFLICT", 409],
+  ] as const)(
+    "treats structured receipt failure %s as terminal",
+    (code, httpCode) => {
+      expect(
+        isRetryableRemoteLaneError(transportError(code, { httpCode })),
+      ).toBe(false);
+    },
+  );
+
   it("rejects HTTP errors without a status code", () => {
     expect(isRetryableRemoteLaneError(transportError("HTTP_ERROR"))).toBe(
       false,

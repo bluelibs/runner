@@ -1,6 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { r, run } from "@bluelibs/runner";
 import type { Express } from "express";
-import bcrypt from "bcryptjs";
 import request from "supertest";
 import { db } from "../app/db/resources/database";
 import { expressServerResource } from "../app/http/resources/express.resource";
@@ -8,13 +10,21 @@ import { appConfig } from "../app/app.config";
 import { http } from "../app/http";
 import { users } from "../app/users";
 
+function startTestApp(filename: string) {
+  const testApp = r
+    .resource("expressHarness")
+    .register([appConfig, db.with({ filename }), http, users])
+    .build();
+  return run(testApp, { logs: { printThreshold: null } });
+}
+
 describe("Express OpenAPI SQLite Integration", () => {
   let dispose: () => Promise<void>;
   let server: Express;
+  let temporaryDirectory: string;
   const savedAdminId = process.env.ADMIN_USER_ID;
   const savedJwtSecret = process.env.JWT_SECRET;
   const adminUser = {
-    id: 42,
     email: "admin@example.com",
     password: "admin-test-password",
     name: "Test Administrator",
@@ -28,34 +38,27 @@ describe("Express OpenAPI SQLite Integration", () => {
   };
 
   beforeAll(async () => {
-    process.env.ADMIN_USER_ID = String(adminUser.id);
+    delete process.env.ADMIN_USER_ID;
     delete process.env.JWT_SECRET;
-    // Start the application
-    const testApp = r
-      .resource("expressHarness")
-      .register([
-        appConfig,
-        db.with({
-          filename: ":memory:",
-          verbose: true,
-        }),
-        http,
-        users,
-      ])
-      .build();
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "runner-express-"));
+    const databasePath = join(temporaryDirectory, "test.db");
+    const provisioningRuntime = await startTestApp(databasePath);
+    try {
+      const provisioned = await request(
+        provisioningRuntime.getResourceValue(expressServerResource).app,
+      )
+        .post("/api/auth/register")
+        .send(adminUser)
+        .expect(200);
+      expect(provisioned.body.success).toBe(true);
+      process.env.ADMIN_USER_ID = provisioned.body.data.user.id;
+    } finally {
+      await provisioningRuntime.dispose();
+    }
 
-    const rr = await run(testApp);
+    const rr = await startTestApp(databasePath);
     dispose = rr.dispose;
     server = rr.getResourceValue(expressServerResource).app;
-    await rr.getResourceValue(db).run(
-      "INSERT INTO users (id, email, name, password_hash) VALUES (?, ?, ?, ?)",
-      [
-        adminUser.id,
-        adminUser.email,
-        adminUser.name,
-        await bcrypt.hash(adminUser.password, 4),
-      ],
-    );
   });
 
   afterAll(async () => {
@@ -63,9 +66,12 @@ describe("Express OpenAPI SQLite Integration", () => {
     else process.env.ADMIN_USER_ID = savedAdminId;
     if (savedJwtSecret === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = savedJwtSecret;
-    // Clean up
-    if (dispose) {
-      await dispose();
+    try {
+      await dispose?.();
+    } finally {
+      if (temporaryDirectory) {
+        await rm(temporaryDirectory, { recursive: true, force: true });
+      }
     }
   });
 
@@ -90,6 +96,12 @@ describe("Express OpenAPI SQLite Integration", () => {
     const uniqueEmail = `test-${Date.now()}-${Math.random()
       .toString(36)
       .substring(2)}@example.com`;
+
+    it("refuses to start with an administrator ID absent from the database", async () => {
+      await expect(startTestApp(":memory:")).rejects.toThrow(
+        "ADMIN_USER_ID must match an existing user",
+      );
+    });
 
     it("should register a new user", async () => {
       const userData = {

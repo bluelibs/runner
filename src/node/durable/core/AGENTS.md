@@ -37,7 +37,8 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Replay uses stable step ids and persisted results; user ids beginning `__` or `rollback:` are reserved.
 - Implicit internal step ids are call-order based; preserve configured determinism warnings/errors.
 - Keep durable state mutation, waiter completion, and timer handling consistent with store atomic contracts.
-- Continue-as-new links runs and migrates buffered signals atomically; pause/cancel races must win safely.
+- Continue-as-new links runs and migrates previously buffered signals atomically; pause/cancel races must win safely.
+- New signals require a registered, committable waiter. Rejected deliveries leave payload and history untouched; waits still drain legacy buffered signals in FIFO order.
 - Followed execution waits distinguish the requested root from the current continuation tip.
 - A typed execution wait checks the requested root's workflow key and pinned version, then follows explicit continuations of that workflow.
 - Child admission records a parent verified in the same backend so retention can recognize its subsequent receipt expiry.
@@ -49,6 +50,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `durable-context/DurableContext.stepAttempt.ts` journals step retry consumption by workflow attempt so concurrency replay preserves its budget. Obsolete fixed-window grants defer, and callback entry checks expiry synchronously before user code.
 - Renew and check ownership around long-running work; do not commit after a lease is lost.
 - Step-admission retry timers survive an execution-lease race so suspension retains a wake-up.
+- Saturated workflow concurrency carries a bounded backoff level through its retry timer and queue handoff. Rate-limit timers keep their fixed-window deadlines.
 - Persist source inputs for replay. Custom task executors receive schema-parsed inputs unless they declare that their own execution pipeline validates input.
 - Reclaimed queue deliveries can wait up to one execution lease window, since broker ownership can move before the store lease expires. Workers requeue when that wait expires or when any queued attempt loses execution ownership.
 - `ExecutionAttemptRunner` passes an execution-owned store through async-local attempt scope; built-in stores atomically fence mutations. Root lease acquisition/heartbeat, operator calls, and external signal delivery remain independent. Continuous recovery requires ownership plus indexed metadata/timer inspection and renewable locks.

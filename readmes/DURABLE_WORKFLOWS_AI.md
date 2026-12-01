@@ -451,7 +451,9 @@ await durableRuntime.signal(executionId, Approved, {
 });
 ```
 
-**Buffering**: Early signals queue FIFO per `executionId + signalId`. `waitForSignal()` consumes oldest.
+Send a signal after the workflow registers its matching waiter. Early or
+otherwise undeliverable signals throw `errors.durableSignalNotWaitingError`.
+Previously buffered signals still drain in FIFO order.
 
 **Signal contract** (optional whitelist):
 

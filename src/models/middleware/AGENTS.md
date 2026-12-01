@@ -36,6 +36,8 @@ If you make changes within this directory, update this AGENTS.md in the same cha
   preserve existing duplicate keys and filters rather than concatenating lists.
 - Share journals with nested execution when forwarded. Always release caller
   signals and active abort-controller tracking after a call finishes.
+- Resource initialization fails if an applicable middleware layer reaches
+  execution before its dependencies have been prepared.
 - Wrap middleware execution with its runtime source and lifecycle tracking.
 - Distributed application identities include canonical task ID, middleware ID,
   and occurrence counted from the inside out. Do not collapse repeated layers.

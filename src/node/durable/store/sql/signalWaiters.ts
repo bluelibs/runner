@@ -1,7 +1,9 @@
-import type {
-  DurableSignalRecord,
-  DurableSignalWaiter,
-  StepResult,
+import {
+  isExecutionTerminal,
+  type ExecutionStatus,
+  type DurableSignalRecord,
+  type DurableSignalWaiter,
+  type StepResult,
 } from "../../core/types";
 import { parseSignalState } from "../../core/utils";
 import { saveStepResultInTx } from "./executionViews";
@@ -66,6 +68,13 @@ export async function commitSignalDelivery(
   },
 ): Promise<boolean> {
   return runtime.withWriteTx(async (tx) => {
+    const execution = await tx.get<{ status: ExecutionStatus }>(
+      `SELECT status FROM runner_durable_executions
+       WHERE namespace = ? AND id = ?${forUpdate(tx.dialect)}`,
+      [runtime.namespace, params.executionId],
+    );
+    if (!execution || isExecutionTerminal(execution.status)) return false;
+
     const stepRow = await tx.get<{ payload: string }>(
       `SELECT payload FROM runner_durable_steps
        WHERE namespace = ? AND execution_id = ? AND step_id = ?${forUpdate(tx.dialect)}`,

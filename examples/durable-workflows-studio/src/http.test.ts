@@ -270,24 +270,32 @@ test("token gate accepts the bearer header and the SSE query fallback", async ()
 test("transport serves static files and falls back to index", async () => {
   const webDist = join(__dirname, "..", "web", "dist");
   await mkdir(webDist, { recursive: true });
-  const probePath = join(webDist, "__studio_probe.txt");
+  const probePath = join(webDist, "__studio_probe.html");
   await writeFile(probePath, "probe-content");
   try {
     await withStudio(async (_client, listener) => {
       const fileRequest = mockRequest({
         method: "GET",
-        url: "/__studio_probe.txt",
+        url: "/__studio_probe.html",
       });
       const fileCaptured = mockResponse();
       await listener(fileRequest, fileCaptured.response);
       assert.equal(fileCaptured.status, 200);
       assert.equal(fileCaptured.chunks.join(""), "probe-content");
+      assert.equal(
+        fileCaptured.headers["content-security-policy"],
+        "frame-ancestors 'none'",
+      );
 
       const deepRequest = mockRequest({ method: "GET", url: "/deep/link" });
       const deepCaptured = mockResponse();
       await listener(deepRequest, deepCaptured.response);
       assert.equal(deepCaptured.status, 200);
       assert.ok(deepCaptured.chunks.join("").length > 0);
+      assert.equal(
+        deepCaptured.headers["content-security-policy"],
+        "frame-ancestors 'none'",
+      );
     });
   } finally {
     await rm(probePath, { force: true });

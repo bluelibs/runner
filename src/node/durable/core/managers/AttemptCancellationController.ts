@@ -281,7 +281,8 @@ export class AttemptCancellationController {
   ): void {
     if (
       this.activeAttemptControllers.get(executionId) !== controller ||
-      controller.signal.aborted
+      controller.signal.aborted ||
+      this.stopPolling.has(controller)
     ) {
       return;
     }

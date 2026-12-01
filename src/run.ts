@@ -127,7 +127,7 @@ export async function run<C, V extends Promise<any>>(
     await store.processOverrides();
     throwIfShutdownRequested("override processing");
 
-    store.validateDependencyGraph();
+    const dependencyGraph = store.validateDependencyGraph();
     store.validateEventEmissionGraph();
 
     if (normalizedOptions.dryRun) {
@@ -142,7 +142,7 @@ export async function run<C, V extends Promise<any>>(
     throwIfShutdownRequested("listener attachment");
 
     await runLogger.debug("Listeners attached. Computing dependencies...");
-    await processor.computeAllDependencies();
+    await processor.computeAllDependencies(dependencyGraph);
     throwIfShutdownRequested("dependency computation");
 
     await runLogger.debug(

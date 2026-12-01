@@ -1,3 +1,4 @@
+import { durableSignalNotWaitingError } from "../../../../../errors";
 import { DurableService } from "../../../../durable/core/DurableService";
 import { createSignalWaiterSortKey } from "../../../../durable/core/signalWaiters";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
@@ -144,7 +145,7 @@ describe("durable: SignalHandler error paths", () => {
     );
   });
 
-  it("buffers the signal when atomic delivery reports a stale waiter race", async () => {
+  it("rejects delivery when atomic delivery reports a stale waiter race", async () => {
     const store = new MemoryStore();
     const customStore = Object.create(store) as MemoryStore & {
       commitSignalDelivery: jest.MockedFunction<
@@ -196,17 +197,13 @@ describe("durable: SignalHandler error paths", () => {
       sortKey: createSignalWaiterSortKey("paid", "__signal:paid"),
     });
 
-    await expect(service.signal("e1", Paid, { paidAt: 4 })).resolves.toBe(
-      undefined,
-    );
+    await expect(
+      service.signal("e1", Paid, { paidAt: 4 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect(customStore.commitSignalDelivery).toHaveBeenCalled();
     expect(queue.enqueued).toEqual([]);
-    expect((await store.getSignalState("e1", "paid"))?.queued).toEqual([
-      expect.objectContaining({
-        payload: { paidAt: 4 },
-      }),
-    ]);
+    expect(await store.getSignalState("e1", "paid")).toBeNull();
   });
 
   it("fails fast when atomic signal delivery keeps reporting conflicts forever", async () => {

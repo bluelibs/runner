@@ -96,7 +96,7 @@ describe("rpcLanes auth helpers", () => {
           kind: "rpc-task",
           targetId: "task.id",
         },
-        { bodyText: payloadText },
+        hashRpcLaneJsonBody(payloadText),
       ),
     ).toBeNull();
 
@@ -109,9 +109,7 @@ describe("rpcLanes auth helpers", () => {
           kind: "rpc-task",
           targetId: "task.id",
         },
-        {
-          bodyText: JSON.stringify({ input: { value: 2 } }),
-        },
+        hashRpcLaneJsonBody(JSON.stringify({ input: { value: 2 } })),
       ),
     ).toMatchObject({ status: 401 });
 
@@ -127,7 +125,7 @@ describe("rpcLanes auth helpers", () => {
           kind: "rpc-task",
           targetId: "task.id",
         },
-        { bodyText: payloadText },
+        hashRpcLaneJsonBody(payloadText),
       ),
     ).toMatchObject({ status: 401 });
 
@@ -141,7 +139,7 @@ describe("rpcLanes auth helpers", () => {
           kind: "rpc-task",
           targetId: "task.id",
         },
-        { bodyText: payloadText },
+        hashRpcLaneJsonBody(payloadText),
       ),
     ).toMatchObject({
       status: 401,
@@ -174,7 +172,7 @@ describe("rpcLanes auth helpers", () => {
           kind: "rpc-event",
           targetId: "event.id",
         },
-        { bodyText: eventBodyText },
+        hashRpcLaneJsonBody(eventBodyText),
       ),
     ).toBeNull();
 
@@ -187,7 +185,7 @@ describe("rpcLanes auth helpers", () => {
           kind: "rpc-event",
           targetId: "event.id",
         },
-        { bodyText: eventBodyWithResultText },
+        hashRpcLaneJsonBody(eventBodyWithResultText),
       ),
     ).toMatchObject({ status: 401 });
 
@@ -235,7 +233,10 @@ describe("rpcLanes auth helpers", () => {
         lane,
         bindingAuth,
         { kind: "rpc-task", targetId: "task.context-bind" },
-        { bodyText },
+        hashRpcLaneJsonBody(
+          bodyText,
+          reqWithContext.headers[RUNNER_ASYNC_CONTEXT_HEADER],
+        ),
       ),
     ).toBeNull();
 
@@ -252,7 +253,10 @@ describe("rpcLanes auth helpers", () => {
         lane,
         bindingAuth,
         { kind: "rpc-task", targetId: "task.context-bind" },
-        { bodyText },
+        hashRpcLaneJsonBody(
+          bodyText,
+          reqWithTamperedContext.headers[RUNNER_ASYNC_CONTEXT_HEADER],
+        ),
       ),
     ).toMatchObject({ status: 401 });
   });

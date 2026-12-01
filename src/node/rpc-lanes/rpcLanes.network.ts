@@ -11,6 +11,10 @@ import { defineInternalRequestMetadata } from "../../remote-lanes/http/requestMe
 import { buildAsyncContextHeader } from "../remote-lanes/asyncContextAllowlist";
 import { hasNodeFile, isReadable } from "../http/nodeFileDetection";
 import { buildRpcLaneAuthHeaders, hashRpcLaneJsonBody } from "./rpcLanes.auth";
+import {
+  createRpcLaneRequestId,
+  RPC_LANE_REQUEST_ID_HEADER,
+} from "./rpcLanes.replay";
 import type { RpcLaneResolvedBinding } from "./RpcLanesInternals";
 import {
   assertTaskOwnership,
@@ -175,6 +179,10 @@ function createRpcLaneRequestOptionsBuilder(context: RpcLanesRuntimeContext) {
       serializer,
     });
 
+    // Build the ID and signature once, before the communicator retries.
+    const requestId = binding.replayProtection
+      ? createRpcLaneRequestId()
+      : undefined;
     // Use the exact same JSON text for signing and transport.
     let headers =
       body !== undefined
@@ -184,10 +192,13 @@ function createRpcLaneRequestOptionsBuilder(context: RpcLanesRuntimeContext) {
             target: {
               kind: request.kind === "task" ? "rpc-task" : "rpc-event",
               targetId: request.id,
-              payloadHash: hashRpcLaneJsonBody(body, contextHeader),
+              payloadHash: hashRpcLaneJsonBody(body, contextHeader, requestId),
             },
           })
         : undefined;
+    if (headers && requestId) {
+      headers[RPC_LANE_REQUEST_ID_HEADER] = requestId;
+    }
     if (contextHeader) {
       (headers ??= {})[RUNNER_ASYNC_CONTEXT_HEADER] = contextHeader;
     }

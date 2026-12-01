@@ -224,14 +224,12 @@ export async function parseMultipartInput(
 
   const fail = (response: JsonResponse) => {
     try {
-      const unpipe = (req as { unpipe?: (dest: unknown) => unknown }).unpipe;
-      if (busboyInst && typeof unpipe === "function") unpipe(busboyInst);
+      if (busboyInst) req.unpipe?.(busboyInst);
     } catch {
       // ignore
     }
     try {
-      const resume = (req as { resume?: () => unknown }).resume;
-      if (typeof resume === "function") resume();
+      req.resume?.();
     } catch {
       // ignore
     }

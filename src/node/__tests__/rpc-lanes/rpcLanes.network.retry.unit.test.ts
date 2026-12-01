@@ -6,6 +6,8 @@ import { Serializer } from "../../../serializer";
 import { runtimeSource } from "../../../types/runtimeSource";
 import { applyNetworkModeRouting } from "../../rpc-lanes/rpcLanes.network";
 import { RPC_LANES_RESOURCE_ID } from "../../rpc-lanes/rpcLanes.resource";
+import { RPC_LANE_REQUEST_ID_HEADER } from "../../rpc-lanes/rpcLanes.replay";
+import type { RpcLaneRequestOptions } from "../../../defs";
 
 function transportError(
   code: string,
@@ -19,6 +21,7 @@ function transportError(
 function taskRouting(options: {
   communicator: { task: jest.Mock };
   retry?: RpcLaneRetryPolicy;
+  replayProtection?: boolean;
 }) {
   const lane = { id: "rpc-lanes-network-retry-task", policy: {} };
   const canonicalTaskId = "app.tasks.retry";
@@ -38,7 +41,10 @@ function taskRouting(options: {
           {
             lane,
             communicator: options.communicator,
-            auth: undefined,
+            auth: options.replayProtection
+              ? { secret: "test-receipts" }
+              : undefined,
+            replayProtection: options.replayProtection,
             asyncContextAllowList: undefined,
             retry: resolveRpcLaneRetryPolicy(options.retry),
           },
@@ -170,6 +176,34 @@ describe("rpc-lanes network retry", () => {
       expect(emit).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("keeps the signed ID across retries and creates a new ID for a new call", async () => {
+    const seen: Array<RpcLaneRequestOptions | undefined> = [];
+    const task = jest.fn(
+      async (_id: string, _input: unknown, options?: RpcLaneRequestOptions) => {
+        seen.push(options);
+        if (seen.length === 1) throw transportError("TIMEOUT");
+        return "received";
+      },
+    );
+    const run = taskRouting({
+      communicator: { task },
+      replayProtection: true,
+      retry: { maxAttempts: 2, delayMs: 0, totalTimeoutMs: 1_000 },
+    });
+
+    await expect(run({ a: 1 })).resolves.toBe("received");
+    await expect(run({ a: 1 })).resolves.toBe("received");
+    const headers = seen.map((options) => options?.headers);
+    expect(headers[0]?.[RPC_LANE_REQUEST_ID_HEADER]).toMatch(
+      /^\d+\.[0-9a-f-]+$/,
+    );
+    expect(headers[1]).toEqual(headers[0]);
+    expect(headers[2]?.[RPC_LANE_REQUEST_ID_HEADER]).not.toBe(
+      headers[0]?.[RPC_LANE_REQUEST_ID_HEADER],
+    );
+    expect(headers[2]?.authorization).not.toBe(headers[0]?.authorization);
+  });
 
   it("retries task calls on retryable failures", async () => {
     const task = jest.fn(async () => {

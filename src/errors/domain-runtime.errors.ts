@@ -859,6 +859,20 @@ export const durableSignalTimeoutError = error<
   )
   .build();
 
+/** A signal could not be delivered to a currently registered workflow waiter. */
+export const durableSignalNotWaitingError = error<
+  { executionId: string; signalId: string } & DefaultErrorType
+>(RunnerErrorId.DurableSignalNotWaiting)
+  .format(
+    ({ executionId, signalId }) =>
+      `Execution "${executionId}" is not waiting for signal "${signalId}".`,
+  )
+  .httpCode(409)
+  .remediation(
+    "Confirm that the execution is waiting for this signal before retrying delivery.",
+  )
+  .build();
+
 export const durableSignalBacklogExceededError = error<
   { executionId: string; signalId: string; limit: number } & DefaultErrorType
 >(RunnerErrorId.DurableSignalBacklogExceeded)

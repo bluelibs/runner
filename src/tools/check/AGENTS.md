@@ -35,7 +35,8 @@ concise and accurate; if the guidance remains accurate, make no artificial edits
 
 - `check(value, pattern)` validates and returns the same value; parser-like schemas
   return their parser's output. Compiled Match `.parse()` can hydrate class schemas.
-  `.test()` is validation-only. Do not silently blur these behaviors.
+  `.test()` is validation-only. Cache reads identify native schemas by their
+  compiled class, pattern class, or token identity.
 - Plain object patterns reject unknown own keys; `ObjectIncluding` permits extras.
   Required key presence is distinct from a present key whose value is undefined.
 - Schema-like detection must leave ordinary object patterns deterministic; objects

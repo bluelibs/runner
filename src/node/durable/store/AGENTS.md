@@ -33,7 +33,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Create execution plus idempotency claim atomically; losing a race returns the existing execution id.
 - Status-conditional saves must not overwrite a competing lifecycle transition.
 - History collection rechecks the current retention deadline after selecting due IDs; the Redis commit then compares the exact record again. A policy extension must win in either race window.
-- Continuation commits close the prior run, link the successor, and migrate queued signals together.
+- Continuation commits close the prior run, link the successor, and migrate all previously queued signals together, including legacy backlogs that exceed the enqueue cap.
 - Signal backlog remains FIFO and retains repeated identical signals; history and backlog are different records.
 - Completing a waiter must commit the step, remove the waiter, and handle its timeout consistently.
 - Claimed timers and locks use owner tokens/leases; stale owners cannot renew or finalize another owner's work.

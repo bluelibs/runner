@@ -1,4 +1,6 @@
 import { DurableService } from "../../../../durable/core/DurableService";
+import { durableSignalNotWaitingError } from "../../../../../errors";
+import { createSignalWaiterSortKey } from "../../../../durable/core/signalWaiters";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
 import {
   signalSetup,
@@ -10,23 +12,34 @@ import {
   sleepingExecution,
 } from "../../helpers/DurableService.unit.helpers";
 
+async function seedWaiter(store: MemoryStore): Promise<void> {
+  await store.saveStepResult({
+    executionId: "e1",
+    stepId: "__signal:paid",
+    result: { state: "waiting" },
+    completedAt: new Date(),
+  });
+  await store.upsertSignalWaiter({
+    executionId: "e1",
+    signalId: "paid",
+    stepId: "__signal:paid",
+    sortKey: createSignalWaiterSortKey("paid", "__signal:paid"),
+  });
+}
+
 describe("durable: DurableService - signals audit", () => {
   it("signal records audit entries when audit is enabled", async () => {
     const { base, service } = await signalSetup({
-      queue: false,
       audit: true,
     });
+    await seedWaiter(base);
 
     await service.signal("e1", Paid, { paidAt: 1 });
 
     await expect(base.getSignalState("e1", "paid")).resolves.toEqual({
       executionId: "e1",
       signalId: "paid",
-      queued: [
-        expect.objectContaining({
-          payload: { paidAt: 1 },
-        }),
-      ],
+      queued: [],
       history: [expect.objectContaining({ payload: { paidAt: 1 } })],
     });
     const entries = await base.listAuditEntries("e1");
@@ -42,7 +55,11 @@ describe("durable: DurableService - signals audit", () => {
       seedExecution: false,
     });
 
-    await service.signal("missing", X, { ok: true });
+    await expect(
+      service.signal("missing", X, { ok: true }),
+    ).rejects.toMatchObject({
+      id: durableSignalNotWaitingError.id,
+    });
 
     const entries = await base.listAuditEntries("missing");
     expect(entries).toEqual([]);
@@ -71,12 +88,7 @@ describe("durable: DurableService - signals audit", () => {
     });
 
     await store.saveExecution(sleepingExecution());
-    await store.saveStepResult({
-      executionId: "e1",
-      stepId: "__signal:paid",
-      result: { state: "waiting" },
-      completedAt: new Date(),
-    });
+    await seedWaiter(store);
 
     await service.signal("e1", Paid, { paidAt: 1 });
 

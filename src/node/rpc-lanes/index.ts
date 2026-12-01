@@ -12,3 +12,8 @@ export type {
   RpcLanesProfileConfig,
   RpcLanesProfileId,
 } from "./types";
+export type {
+  RpcLaneRequestReceipt,
+  RpcLaneRequestReceiptOutcome,
+  RpcLaneRequestReceiptStore,
+} from "./rpcLanes.replay.types";

@@ -5,7 +5,6 @@ import { httpRoute } from "../../http/tags/http.tag";
 import { UserContext } from "../contexts/user.context";
 import { ApiResponse } from "../../http/types";
 import { User, UserSchema } from "../types";
-import { appConfig } from "../../app.config";
 import {
   administratorRequiredError,
   unauthorizedError,
@@ -21,7 +20,7 @@ const usersResponseSchema = Match.compile({
  */
 export const getAllUsersTask = r
   .task("getAll")
-  .dependencies({ userService: usersRepository, appConfig })
+  .dependencies({ userService: usersRepository })
   .middleware([authMiddleware.with({ requiresAuth: true })])
   .tags([
     httpRoute.get("/api/users", {
@@ -32,12 +31,12 @@ export const getAllUsersTask = r
       responseSchema: usersResponseSchema,
     }),
   ])
-  .run(async (_, { userService, appConfig }): Promise<ApiResponse<User[]>> => {
+  .run(async (_, { userService }): Promise<ApiResponse<User[]>> => {
     const user = UserContext.tryUse();
     if (!user) {
       throw unauthorizedError.new({ message: "Authentication required" });
     }
-    if (user.id !== appConfig.adminUserId) {
+    if (user.id !== userService.adminUserId) {
       throw administratorRequiredError.new();
     }
 

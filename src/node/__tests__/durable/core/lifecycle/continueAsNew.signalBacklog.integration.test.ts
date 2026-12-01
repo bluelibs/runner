@@ -56,9 +56,12 @@ describe("durable: continueAsNew signal backlog (integration)", () => {
         (await store.getExecution(executionId))?.current?.kind === "sleep",
       { timeoutMs: 5_000, intervalMs: 5 },
     );
-    // Arrives while page 1 sleeps: nobody waits for it yet, so it buffers
-    // on the prior run and must survive the continuation.
-    await service.signal(executionId, Item, { n: 2 });
+    // Seed a payload accepted by an older runtime before the continuation.
+    await store.bufferSignalRecord(executionId, Item.id, {
+      id: "legacy-item",
+      payload: { n: 2 },
+      receivedAt: new Date(),
+    });
 
     await expect(
       service.wait(executionId, { timeout: 5_000, waitPollIntervalMs: 5 }),

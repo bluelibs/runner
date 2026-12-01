@@ -11,6 +11,7 @@ import type {
 import type { RemoteLanesMode } from "../remote-lanes/mode";
 import type { ExposureRequestContextValue } from "../exposure/requestContext";
 import type { Serializer } from "../../serializer";
+import type { RpcLaneRequestReceiptStore } from "./rpcLanes.replay.types";
 
 export type RpcLanesTopology = IRpcLanesTopology;
 
@@ -49,6 +50,16 @@ export interface RpcLanesResourceConfig<
   mode?: RemoteLanesMode;
   exposure?: {
     http?: NodeExposureHttpConfig;
+    /** Persistent receipt authority shared by every HTTP worker serving protected lanes. */
+    requestReceiptStore?: IResource<
+      any,
+      Promise<RpcLaneRequestReceiptStore>,
+      any,
+      any,
+      any,
+      any,
+      any
+    >;
   };
 }
 

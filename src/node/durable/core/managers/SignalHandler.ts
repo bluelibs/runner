@@ -1,5 +1,9 @@
 import type { IDurableStore } from "../interfaces/store";
 import type { IDurableQueue } from "../interfaces/queue";
+import type {
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
+} from "../interfaces/service";
 import type { IEventDefinition } from "../../../../types/event";
 import type { ITask } from "../../../../types/task";
 import type { IValidationSchema } from "../../../../defs";
@@ -17,6 +21,7 @@ import { createExecutionId } from "../utils";
 import { withSignalLock } from "../signalWaiters";
 import {
   durableExecutionInvariantError,
+  durableSignalNotWaitingError,
   validationError,
 } from "../../../../errors";
 import {
@@ -25,7 +30,10 @@ import {
 } from "./SignalHandler.delivery";
 
 export interface SignalHandlerCallbacks {
-  processExecution: (executionId: string) => Promise<void>;
+  processExecution: (
+    executionId: string,
+    options: ExecutionDispatchOptions,
+  ) => Promise<ExecutionDispatchResult>;
   resolveTask: (
     workflowKey: string,
     version?: number,
@@ -88,7 +96,11 @@ export class SignalHandler {
         maxAttempts: this.maxAttempts,
       });
     } else {
-      await this.callbacks.processExecution(executionId);
+      const outcome = await this.callbacks.processExecution(executionId, {
+        waitForLease: false,
+        reportLeaseUnavailable: true,
+      });
+      if (outcome === "lease-unavailable") return;
     }
 
     try {
@@ -144,46 +156,22 @@ export class SignalHandler {
           }),
       });
 
-      if (outcome.kind === "dropped") return;
+      if (outcome.kind === "not-waiting") {
+        return durableSignalNotWaitingError.throw({ executionId, signalId });
+      }
       if (outcome.kind === "follow") {
         hopExecutionId = outcome.nextExecutionId;
         continue;
       }
-      if (outcome.kind === "stranded") {
-        await this.rehomeStrandedSignals(hopExecutionId, signalId);
-        return;
-      }
-      await this.auditAndResume(hopExecutionId, signalId, outcome);
+      await this.auditAndResume(hopExecutionId, signalId, outcome.auditStepId);
       return;
-    }
-  }
-
-  /**
-   * Re-delivers records left queued on a run that continued after they were
-   * buffered. Only the signal that raced the commit can strand records (later
-   * signals see the continuation under the lock and follow it). Each record is
-   * delivered along the chain before it is dropped from the closed run, so a
-   * failure mid-way leaves it parked there instead of deleting it. This is
-   * not crash-safe: nothing retries the hand-off, so a record parked by a
-   * crash stays undelivered on the closed run (visible in its signal state).
-   */
-  private async rehomeStrandedSignals(
-    closedExecutionId: string,
-    signalId: string,
-  ): Promise<void> {
-    const stranded =
-      (await this.store.getSignalState(closedExecutionId, signalId))?.queued ??
-      [];
-    for (const record of stranded) {
-      await this.deliverAlongChain(closedExecutionId, signalId, record);
-      await this.store.consumeQueuedSignalRecord(closedExecutionId, signalId);
     }
   }
 
   private async auditAndResume(
     executionId: string,
     signalId: string,
-    delivered: { auditStepId: string; shouldResume: boolean },
+    stepId: string,
   ): Promise<void> {
     const execution = await this.store.getExecution(executionId);
     await this.auditLogger.log({
@@ -191,15 +179,14 @@ export class SignalHandler {
       executionId,
       workflowKey: execution?.workflowKey,
       attempt: execution ? execution.attempt : 0,
-      stepId: delivered.auditStepId,
+      stepId,
       signalId,
     });
 
-    if (!delivered.shouldResume) return;
     if (!execution) return;
     if (isExecutionTerminal(execution.status)) return;
 
-    await this.resumeExecutionWithFailsafe(executionId, delivered.auditStepId);
+    await this.resumeExecutionWithFailsafe(executionId, stepId);
   }
 
   private validateSignalPayload<TPayload>(

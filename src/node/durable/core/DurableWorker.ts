@@ -4,6 +4,7 @@ import type {
   IDurableExecutionProcessor,
 } from "./interfaces/service";
 import { Logger } from "../../../models/Logger";
+import { parseWorkflowAdmissionRetry } from "./workflowAdmissionBackoff";
 
 /**
  * Durable queue consumer (worker process role).
@@ -83,16 +84,23 @@ export class DurableWorker {
   }
 
   private async processMessage(message: QueueMessage): Promise<void> {
-    const executionId = this.getMessageExecutionId(message);
-    if (!executionId) {
+    const execution = this.getExecutionDispatch(message);
+    if (!execution) {
       await this.queue.nack(message.id, false);
       return;
     }
 
+    const { executionId, workflowAdmissionRetry } = execution;
     let outcome: ExecutionDispatchResult;
     try {
       outcome = await this.service.processExecution(executionId, {
         waitForLease: message.reclaimed === true || message.type === "resume",
+        ...(workflowAdmissionRetry === undefined
+          ? {}
+          : { workflowAdmissionRetry }),
+        ...(this.queue.isAdvisoryDispatch === true
+          ? { respectRetryBackoff: true }
+          : {}),
       });
     } catch (error) {
       await this.handleProcessingError(message, executionId, error);
@@ -183,7 +191,9 @@ export class DurableWorker {
     }
   }
 
-  private getMessageExecutionId(message: QueueMessage): string | null {
+  private getExecutionDispatch(
+    message: QueueMessage,
+  ): { executionId: string; workflowAdmissionRetry?: number } | null {
     if (
       message.type !== "execute" &&
       message.type !== "resume" &&
@@ -196,7 +206,11 @@ export class DurableWorker {
     if (payload && typeof payload === "object" && "executionId" in payload) {
       const { executionId } = payload;
       if (typeof executionId === "string" && executionId.length > 0) {
-        return executionId;
+        const workflowAdmissionRetry =
+          message.type === "resume" && "workflowAdmissionRetry" in payload
+            ? parseWorkflowAdmissionRetry(payload.workflowAdmissionRetry)
+            : undefined;
+        return { executionId, workflowAdmissionRetry };
       }
     }
     return null;

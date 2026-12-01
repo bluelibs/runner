@@ -102,6 +102,7 @@ since `EventSource` cannot set headers) and answers `401` otherwise. Loopback
 clients can use the API without credentials when `STUDIO_TOKEN` is unset.
 The server requires a loopback Host header and same-origin browser API
 requests. Send API mutations, including ones with no body, with `Content-Type: application/json`.
+The Studio page cannot be embedded in a frame.
 
 The web client probes the API on boot and shows a login screen on `401`;
 the token lives in `sessionStorage` (cleared on logout or tab close) and is

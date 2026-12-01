@@ -48,6 +48,7 @@ Event Lanes route lane-assigned events to queues using explicit lane references.
   - Invalid auth, wrong-lane event messages, unknown events, and payload deserialization failures are permanent poison (`nack(false)`).
 - In `transparent` and `local-simulated`, profile `consume` does not start network consumers, but it can still declare lane presence and relay hook policy (`hooks.only`).
 - Queued JWT lifetime: `auth.messageTtlMs` → explicit `auth.tokenTtlMs` → 24 hours. RPC tokens still default to 60 seconds. Expiry/signature/payload binding remain enforced; retain verification keys across the backlog window and account for replay while valid.
+- RabbitMQ event envelopes are limited to 16 MiB of UTF-8, including payload, context, and metadata.
 - RabbitMQ retries preserve logical message ids but track broker deliveries independently. Settle within the consumer handler; an external settlement of an overlapping id fails as ambiguous. Delivery remains at least once. Publishers honor channel drain as well as configured confirms.
 - Relay re-emits bypass lane interception to prevent loops.
 - Hooks run based on event subscriptions after relay re-emit.
@@ -119,6 +120,8 @@ RPC Lanes route lane-assigned tasks/events across runners using profile/topology
 - Exposure `http.auth` and lane JWT auth are separate:
   - `exposure.http.auth` gates HTTP endpoint access.
   - `binding.auth` gates lane authorization for task/event execution.
+  - Set `bindings[].replayProtection: true` on signed network RPC producer and receiver bindings. On every serving profile, use `exposure.requestReceiptStore` with a shared durable `RpcLaneRequestReceiptStore` resource.
+  - Retries reuse one signed request ID. The store atomically admits the first request within the signed time window. A duplicate returns `409 RPC_REQUEST_DUPLICATE`, a different request under the same ID returns `409 RPC_REQUEST_ID_CONFLICT`, and an uncertain store write fails closed. A lost task result requires application reconciliation.
 - Communicator resources are container-aware and can use:
   - `init(r.rpcLane.httpClient({ client: "fetch" | "mixed" | "smart", ... }))`
   - `fetch` is universal (`createHttpClient`)
@@ -128,7 +131,7 @@ RPC Lanes route lane-assigned tasks/events across runners using profile/topology
   - Lane in `serve` -> task/event executes locally.
   - Lane not in `serve` -> task/event routes remotely via communicator.
   - Every assigned or served lane must have a communicator binding.
-  - Remote calls retry per binding `retry` policy; the default classifier permits connection failures, timeouts, and HTTP 408/429/502/503/504 only when retries are enabled — never typed domain errors, other statuses, or aborts.
+  - Remote calls retry per binding `retry` policy; the default classifier permits connection failures, timeouts, and transport-level `HTTP_ERROR` with status 408/429/502/503/504 when retries are enabled. The structured receipt failures `RPC_RECEIPT_UNAVAILABLE`, `RPC_REQUEST_DUPLICATE`, and `RPC_REQUEST_ID_CONFLICT` are terminal under that classifier.
 - `retry.totalTimeoutMs` bounds attempts plus delays, including the single upload attempt; buffered HTTP `timeoutMs` remains per attempt. Call completion does not bound later response-stream consumption. `Retry-After` on HTTP transport errors sets a minimum retry delay.
 - Lane-routed raw stream and multipart Node-file uploads make one attempt; their sources may already be consumed. Use `maxAttempts: 1` for non-replayable inputs with the standalone retry wrapper.
 - RPC-routed task middleware behavior:

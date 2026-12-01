@@ -508,11 +508,9 @@ export interface IDurableService {
   removeSchedule(scheduleId: string): Promise<void>;
 
   /**
-   * Deliver a signal payload to a workflow execution.
-   * Missing or terminal executions ignore new signals.
-   * Live executions retain signal history at the execution level and queue
-   * unawaited signals per `signalId` for `waitForSignal()` to consume in FIFO
-   * order before suspending again.
+   * Deliver a payload to an already registered `waitForSignal()` waiter.
+   * Follows continuation links. Throws `durableSignalNotWaitingError` when
+   * the signal cannot be delivered to a waiter, without buffering the payload.
    */
   signal<TPayload>(
     executionId: string,
@@ -528,6 +526,12 @@ export type ExecutionDispatchResult = void | "lease-unavailable";
 export interface ExecutionDispatchOptions {
   /** Wait for the current lease before attempting to process this delivery. */
   waitForLease: boolean;
+  /** Leave a future persisted workflow retry to its timer for an advisory dispatch. */
+  respectRetryBackoff?: true;
+  /** Bounded backoff level for a numeric workflow admission retry. */
+  workflowAdmissionRetry?: number;
+  /** Report lease contention without waiting so an existing wake-up stays pending. */
+  reportLeaseUnavailable?: true;
 }
 
 export interface IDurableExecutionProcessor {

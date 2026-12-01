@@ -4,6 +4,7 @@ import {
   ResourceDependencyValuesType,
 } from "../../defs";
 import { Store } from "../store/Store";
+import { validationError } from "../../errors";
 import { InterceptorRegistry } from "./InterceptorRegistry";
 import { MiddlewareResolver } from "./MiddlewareResolver";
 import { ValidationHelper } from "./ValidationHelper";
@@ -146,6 +147,14 @@ export class ResourceMiddlewareComposer {
         const middlewareSource = runtimeSource.resourceMiddleware(middlewareId);
 
         const baseMiddlewareRunner = async (cfg: TConfig) => {
+          if (!storeMiddleware.isInitialized) {
+            return validationError.throw({
+              subject: "Resource initialization",
+              id: canonicalResourceDefinition.id,
+              originalError: `Resource middleware "${middlewareId}" dependencies have not been initialized.`,
+            });
+          }
+
           return this.lifecycleAdmissionController.trackMiddlewareExecution(
             middlewareSource,
             () =>

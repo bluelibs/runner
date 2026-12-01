@@ -102,6 +102,13 @@ function createBuiltInMatchTokens(): MatchTokens {
 }
 
 const builtInMatchTokens = createBuiltInMatchTokens();
+const builtInMatchTokenIdentities = new Set<unknown>(
+  Object.values(builtInMatchTokens),
+);
+
+export function isBuiltInMatchToken(value: unknown): boolean {
+  return builtInMatchTokenIdentities.has(value);
+}
 
 // Tokens are singleton sentinels; matcher core relies on identity checks.
 export const matchAnyToken = builtInMatchTokens.Any;

@@ -1,3 +1,4 @@
+import { r } from "../../../index";
 import { ResourceMiddlewareComposer } from "../../../models/middleware/ResourceMiddlewareComposer";
 import { InterceptorRegistry } from "../../../models/middleware/InterceptorRegistry";
 import { MiddlewareResolver } from "../../../models/middleware/MiddlewareResolver";
@@ -30,6 +31,28 @@ describe("ResourceMiddlewareComposer Order Bug Repro", () => {
       interceptorRegistry,
       middlewareResolver,
     );
+  });
+
+  it("fails closed when middleware dependency preparation is incomplete", async () => {
+    const wrap = jest.fn();
+    const init = jest.fn();
+    const middleware = r.middleware.resource("unprepared").run(wrap).build();
+    const resource = r
+      .resource("resource")
+      .middleware([middleware])
+      .init(init)
+      .build();
+    store.resourceMiddlewares.set(middleware.id, {
+      middleware,
+      computedDependencies: {},
+      isInitialized: false,
+    });
+
+    await expect(composer.runInit(resource, undefined, {}, {})).rejects.toThrow(
+      'Resource middleware "unprepared" dependencies have not been initialized',
+    );
+    expect(wrap).not.toHaveBeenCalled();
+    expect(init).not.toHaveBeenCalled();
   });
 
   it("should apply global interceptors in registration order (FIFO)", async () => {

@@ -27,17 +27,14 @@ export interface SignalHopDeps {
 
 /**
  * What happened at one hop of the continuation chain:
- * - `dropped`: nothing to deliver to (missing, terminal, or broken chain)
+ * - `not-waiting`: no live matching waiter could accept the signal
  * - `follow`: the hop continued; retry on its successor
- * - `delivered`: completed a waiter or buffered on this hop
- * - `stranded`: buffered, but the hop continued meanwhile, so the record sits
- *   on a closed run and must be handed to the chain again
+ * - `delivered`: completed a waiter on this hop
  */
 export type SignalHopOutcome =
-  | { kind: "dropped" }
+  | { kind: "not-waiting" }
   | { kind: "follow"; nextExecutionId: string }
-  | { kind: "delivered"; auditStepId: string; shouldResume: boolean }
-  | { kind: "stranded" };
+  | { kind: "delivered"; auditStepId: string };
 
 const MAX_COMMIT_CONFLICTS = 10;
 
@@ -177,6 +174,9 @@ async function completeNextWaiter(
       timerId: waiterState.timerId ?? waiter.timerId,
     });
     if (!committed) {
+      const execution = await deps.store.getExecution(executionId);
+      if (!execution || isExecutionTerminal(execution.status)) return null;
+
       commitConflictCount += 1;
       if (commitConflictCount >= MAX_COMMIT_CONFLICTS) {
         return durableExecutionInvariantError.throw({
@@ -219,25 +219,24 @@ export async function deliverSignalToHop(
         reason,
       },
     );
+  const continuedHop = async (
+    nextExecutionId: string | undefined,
+  ): Promise<SignalHopOutcome> => {
+    if (nextExecutionId) return { kind: "follow", nextExecutionId };
+    await brokenChain("continued_as_new without a successor link");
+    return { kind: "not-waiting" };
+  };
   if (!execution) {
-    // A missing address is a quiet no-op by contract, but a missing
-    // successor mid-chain means corrupt lineage worth surfacing.
+    // A missing successor mid-chain means corrupt lineage worth surfacing.
     if (hopExecutionId !== params.requestedExecutionId) {
       await brokenChain("successor record is missing");
     }
-    return { kind: "dropped" };
+    return { kind: "not-waiting" };
   }
   if (execution.status === ExecutionStatus.ContinuedAsNew) {
-    if (!execution.continuedAsExecutionId) {
-      await brokenChain("continued_as_new without a successor link");
-      return { kind: "dropped" };
-    }
-    return {
-      kind: "follow",
-      nextExecutionId: execution.continuedAsExecutionId,
-    };
+    return continuedHop(execution.continuedAsExecutionId);
   }
-  if (isExecutionTerminal(execution.status)) return { kind: "dropped" };
+  if (isExecutionTerminal(execution.status)) return { kind: "not-waiting" };
 
   const task = deps.resolveTask(
     execution.workflowKey,
@@ -262,21 +261,13 @@ export async function deliverSignalToHop(
     return {
       kind: "delivered",
       auditStepId: completedStepId,
-      shouldResume: true,
     };
   }
 
-  await deps.store.bufferSignalRecord(hopExecutionId, signalId, params.record);
-  // Continue-as-new commits without this lock and hands over the backlog it
-  // sees; a buffer that lands just after that commit would sit on the closed
-  // run forever, so re-check and let the caller hand it to the chain again.
-  const afterBuffer = await deps.store.getExecution(hopExecutionId);
-  if (afterBuffer?.status === ExecutionStatus.ContinuedAsNew) {
-    return { kind: "stranded" };
+  // Continue-as-new commits independently of signal registration.
+  const latest = await deps.store.getExecution(hopExecutionId);
+  if (latest?.status === ExecutionStatus.ContinuedAsNew) {
+    return continuedHop(latest.continuedAsExecutionId);
   }
-  return {
-    kind: "delivered",
-    auditStepId: `__signal:${signalId}`,
-    shouldResume: false,
-  };
+  return { kind: "not-waiting" };
 }

@@ -336,11 +336,11 @@ describe("durable: RabbitMQQueue", () => {
       deliverySigningKey,
     });
     await producer.init();
-    expect(producer.canFailExecutionOnExhaustion).toBe(true);
+    expect(producer.canFailExecutionOnExhaustion).toBe(false);
     expect(queue.canFailExecutionOnExhaustion).toBe(false);
     const id = await producer.enqueue({
       type: "resume",
-      payload: { executionId: "e1" },
+      payload: { executionId: "e1", workflowAdmissionRetry: 2 },
       maxAttempts: 2,
     });
     const content: Buffer = channelMock.sendToQueue.mock.calls[0][1];
@@ -370,6 +370,7 @@ describe("durable: RabbitMQQueue", () => {
     expect(accepted).toHaveBeenCalledWith(
       expect.objectContaining({
         id,
+        payload: { executionId: "e1", workflowAdmissionRetry: 2 },
         attempts: 1,
         maxAttempts: 2,
       }),

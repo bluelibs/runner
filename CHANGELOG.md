@@ -9,13 +9,18 @@
 
 ### Security and Migration
 
-- Durable workers verify persisted pause and cancellation state before interrupting an attempt. RabbitMQ deliveries can terminalize an execution on delivery exhaustion only when the producer authenticates them. Configure the same `queue.deliverySigningKey` on all RabbitMQ producers and consumers for this behavior. Drain existing unsigned messages before enabling signing. Trusted custom queues can declare `canFailExecutionOnExhaustion: true` after authenticating the delivery. Redis Streams and unsigned RabbitMQ use broker-level settlement and durable recovery.
+- Durable workers verify persisted pause and cancellation state before interrupting an attempt. RabbitMQ and Redis Streams use broker-level settlement and durable recovery after delivery exhaustion. RabbitMQ signing still authenticates delivery contents. Drain existing unsigned messages before enabling `queue.deliverySigningKey` and upgrade all workers to apply the new settlement behavior. Trusted custom queues can opt into workflow terminalization with `canFailExecutionOnExhaustion: true`.
+- Saturated workflow concurrency retries start at 100 ms and back off with jitter up to one second. Rate-limit retries still follow the fixed window.
+- Resource middleware runs after its required dependencies are prepared, and startup reports dependency cycles before initialization.
 - Custom durable task executors receive schema-parsed inputs. Executors that already validate through their own execution pipeline can declare `validatesTaskInput: true`.
+- `durable.signal()` requires a registered matching waiter and throws `durableSignalNotWaitingError` when delivery is unavailable. Senders can retry after the workflow is waiting. Signals already buffered on disk still drain in FIFO order.
 - Deserialization bounds payload size and revival work. The default symbol policy accepts well-known symbols. Use `symbolPolicy: "allow-all"` only for trusted data that needs registered global symbols.
+- For signed RPC lanes, opt into `replayProtection` on both peers and register a shared, durable `exposure.requestReceiptStore` on serving workers. A duplicate receives a conflict response. A lost reply leaves the result unknown to the caller.
+- Tasks with custom result parsers can resume external caching by providing a `validateCachedResult` predicate that checks the stored output shape.
 - Network RPC calls make one attempt by default. Configure `retry.maxAttempts` for operations that can safely repeat. Buffered HTTP responses have a configurable byte limit.
 - Signed RPC clients and servers must upgrade together to use the updated request binding. Signed streaming and multipart RPC requests are rejected until the transport can verify content before invoking the task.
 - Persistent memory snapshots require a trusted parent directory. On Unix, the directory must be owned by the application user and only that user may have write permission. Temporary upload copies live in their own private directory. Remove that directory after consuming the file.
-- The example apps now use safer signing and proxy defaults, enforce administrator privileges for the Express user listing, and validate Studio browser request origins.
+- The example apps use safer signing and proxy defaults. Express requires an existing account for its administrator ID, Fastify limits demo seeding to development and tests, and Studio checks browser request origins and blocks framing.
 
 ## 6.10.0 - 2026-11-25
 

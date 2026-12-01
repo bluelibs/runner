@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { Serializer } from "../../../../serializer";
 
@@ -57,6 +58,37 @@ describe("multipart busboy interop branches", () => {
       });
     },
   );
+
+  it("detaches the parser and drains the request after a limit", async () => {
+    jest.resetModules();
+
+    const parser = new PassThrough();
+    const onParserData = jest.fn();
+    parser.on("data", onParserData);
+    jest.doMock("busboy", () => () => parser);
+    const { parseMultipartInput } = require("../../../exposure/multipart");
+
+    const req = createReq();
+    const onUnpipe = jest.fn();
+    parser.on("unpipe", onUnpipe);
+    const result = parseMultipartInput(req, undefined, new Serializer());
+
+    parser.emit("filesLimit");
+
+    expect(await result).toMatchObject({
+      ok: false,
+      response: { status: 413 },
+    });
+    expect(onUnpipe).toHaveBeenCalledWith(req, expect.anything());
+    expect(req.readableFlowing).toBe(true);
+
+    const drained = once(req, "end");
+    req.end("remaining request bytes");
+    await drained;
+
+    expect(onParserData).not.toHaveBeenCalled();
+    parser.destroy();
+  });
 
   it("uses Busboy CJS export when default export is absent", async () => {
     jest.resetModules();

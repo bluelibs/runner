@@ -29,6 +29,7 @@ import {
   finalizeCancellationIfRequested,
   transitionRunningExecutionToCancelled as transitionRunningToCancelledFn,
 } from "./ExecutionManager.cancellation";
+import { isExecutionRetryDelayed } from "./executionRetryTiming";
 import {
   transitionExecutionToRunning as transitionToRunningFn,
   transitionExecutionToFailed as transitionToFailedFn,
@@ -122,7 +123,9 @@ export class ExecutionAttemptRunner {
     });
 
     if (acquiredLock === null) {
-      return options?.waitForLease ? "lease-unavailable" : undefined;
+      return options?.waitForLease || options?.reportLeaseUnavailable
+        ? "lease-unavailable"
+        : undefined;
     }
 
     const lockState = createExecutionLockState();
@@ -154,7 +157,12 @@ export class ExecutionAttemptRunner {
       lockedSnapshot = await this.executionStores.run(store, async () => {
         commandAtStart =
           (await store.getNextCommand?.(executionId))?.id ?? null;
-        return this.runUnderExecutionLock(executionId, lockState);
+        return this.runUnderExecutionLock(
+          executionId,
+          lockState,
+          commandAtStart,
+          options,
+        );
       });
     } catch (error) {
       if (!lockState.lost) throw error;
@@ -183,11 +191,27 @@ export class ExecutionAttemptRunner {
   private async runUnderExecutionLock(
     executionId: string,
     lockState: ExecutionLockState,
+    commandAtStart: string | null,
+    options?: ExecutionDispatchOptions,
   ): Promise<Execution<unknown, unknown> | null> {
     const snapshot = await this.store.getExecution(executionId);
     if (!snapshot) return null;
     if (isExecutionTerminal(snapshot.status)) return snapshot;
     if (snapshot.status === ExecutionStatus.Paused) return snapshot;
+    const retryDelayed =
+      options?.respectRetryBackoff &&
+      (await isExecutionRetryDelayed(this.store, snapshot));
+    const commands =
+      snapshot.status === ExecutionStatus.Pending ? undefined : this.commands;
+    if (
+      retryDelayed &&
+      (!commands ||
+        commandAtStart === null ||
+        !snapshot.workflowKey ||
+        snapshot.inputNeedsValidation)
+    ) {
+      return snapshot;
+    }
 
     if (!snapshot.workflowKey) {
       await this.transitionExecutionToFailed({
@@ -203,6 +227,7 @@ export class ExecutionAttemptRunner {
       snapshot.workflowKey,
       snapshot.workflowVersion,
     );
+    if (!task && retryDelayed) return snapshot;
     if (!task && snapshot.workflowVersion !== undefined) {
       await this.store.createTimer({
         id: `version:${snapshot.id}:${createExecutionId()}`,
@@ -238,19 +263,19 @@ export class ExecutionAttemptRunner {
     }
 
     if (
-      execution.status !== ExecutionStatus.Pending &&
-      this.commands &&
-      (await this.store.getNextCommand?.(executionId))
+      commands &&
+      (commandAtStart !== null ||
+        (await this.store.getNextCommand?.(executionId)))
     ) {
-      const commands = await this.commands.drain(
+      const outcome = await commands.drain(
         execution,
         task,
         this.store,
         lockState,
       );
-      // A parked head still owns a private state snapshot. Let it finish
-      // before workflow code can read or change the shared state.
-      if (commands === "parked") return snapshot;
+      // A parked head still owns a private state snapshot. A settled command
+      // also must not make an advisory wake-up override workflow timing.
+      if (outcome === "parked" || retryDelayed) return snapshot;
       const afterCommands = await this.store.getExecution(executionId);
       if (
         !afterCommands ||
@@ -266,9 +291,14 @@ export class ExecutionAttemptRunner {
       task,
       workflowKey: execution.workflowKey,
       executionLockState: lockState,
+      workflowAdmissionRetry: options?.workflowAdmissionRetry,
     });
     if (admission.kind === "deferred") {
-      await workflowAdmission.defer(execution.id, admission.retryAfterMs);
+      await workflowAdmission.defer(
+        execution.id,
+        admission.retryAfterMs,
+        admission.workflowAdmissionRetry,
+      );
       return snapshot;
     }
 

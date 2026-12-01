@@ -186,7 +186,7 @@ export const authMiddleware = r.middleware
 ## Environment Variables
 
 - `JWT_SECRET` sets the JWT signing key. Production requires a private key. Generate one with `openssl rand -hex 32`. Outside production, omitting it generates a key for the current runtime, so restarting invalidates previous tokens.
-- `ADMIN_USER_ID` grants listing access to a single existing account. Register an account you control, verify its ID in the database, and set that ID before restarting the app. If the setting is omitted, no authenticated account can list users.
+- `ADMIN_USER_ID` grants listing access to a single existing account. First start the app with this setting unset and register an account you control. Verify its ID in the database, then set the ID and restart. Startup rejects an ID absent from the database. If the setting is omitted, no authenticated account can list users.
 - `PORT` controls the port used by the Express HTTP server.
 
 ## Database

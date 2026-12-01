@@ -10,10 +10,10 @@ Examples are separate consumer apps and demonstrations, not framework implementa
 
 - [ask-runner/AGENTS.md](ask-runner/AGENTS.md): Express app for Runner questions, streaming, budgets, and task middleware.
 - [fastify-mikroorm/AGENTS.md](fastify-mikroorm/AGENTS.md): Fastify/PostgreSQL service with tagged task routes and ORM lifecycle.
-- `express-openapi-sqlite/`: Express, generated OpenAPI routes, and SQLite. A configured existing user ID grants access to the administrator listing.
+- `express-openapi-sqlite/`: Express, generated OpenAPI routes, and SQLite. Startup verifies the configured administrator ID exists before it can grant listing access.
 - `aws-lambda-quickstart/`: thin Lambda ingress, warm-runtime bootstrap, and serverless deployment templates.
 - `durable-workflows/`: runnable workflows, signals, checkpoints, and scale examples; `agent-orchestration/` demonstrates review loops and broker-backed orchestration.
-- `durable-workflows-studio/`: operations dashboard, shared server/client contracts, Node REST/SSE API with loopback Host and same-origin browser checks, React web client, and demo simulator.
+- `durable-workflows-studio/`: operations dashboard, shared server/client contracts, Node REST/SSE API with loopback Host and same-origin browser checks, a frame-blocked React web client, and demo simulator.
 - `tunnels/`: lane examples for RPC, authentication, and streams.
 - `runtime/`: Bun/Deno consumer entry points; `local-shell/`: Node app and shell connector scripts.
 - `cache/`, `test-with-module/`, and standalone TypeScript examples: focused overrides, consumer testing, interceptors, and schema integration.

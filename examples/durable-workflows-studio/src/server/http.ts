@@ -52,6 +52,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 const executionStreamPath = /^\/api\/executions\/([^/]+)\/stream$/;
+const framePolicyHeader = { "content-security-policy": "frame-ancestors 'none'" };
 
 function webDistDir(): string {
   return join(__dirname, "..", "..", "web", "dist");
@@ -97,6 +98,7 @@ async function serveStatic(
     if (!fileStat.isFile()) return false;
     const content = await readFile(candidate);
     response.writeHead(200, {
+      ...framePolicyHeader,
       "content-type":
         CONTENT_TYPES[extname(candidate).toLowerCase()] ??
         "application/octet-stream",
@@ -399,7 +401,10 @@ export function createStudioServer(
         if (await serveStatic(response, pathname)) return;
         // SPA fallback so deep links boot the client.
         if (await serveStatic(response, "/")) return;
-        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.writeHead(200, {
+          ...framePolicyHeader,
+          "content-type": "text/html; charset=utf-8",
+        });
         response.end(
           "<h1>Durable Workflows Studio</h1><p>Web client not built. Run <code>npm run build:web</code> or use the JSON API under <code>/api</code>.</p>",
         );

@@ -1,3 +1,4 @@
+import { durableSignalNotWaitingError } from "../../../../../errors";
 import { defineEvent } from "../../../../..";
 import { DurableService } from "../../../../durable/core/DurableService";
 import type { IDurableQueue } from "../../../../durable/core/interfaces/queue";
@@ -234,6 +235,31 @@ describe("durable: DurableService - signals delivery", () => {
     expect(processExecution).toHaveBeenCalledTimes(2);
   });
 
+  it("preserves the wake-up when a waiter registers before its execution lease releases", async () => {
+    const { store, service } = await signalSetup({ queue: false });
+    const lockId = (await store.acquireLock!("execution:e1", 10_000))!;
+    await store.saveStepResult({
+      executionId: "e1",
+      stepId: "__signal:paid",
+      result: { state: "waiting" },
+      completedAt: new Date(),
+    });
+    await store.upsertSignalWaiter({
+      executionId: "e1",
+      signalId: "paid",
+      stepId: "__signal:paid",
+      sortKey: createSignalWaiterSortKey("paid", "__signal:paid"),
+    });
+
+    await service.signal("e1", Paid, { paidAt: 16 });
+
+    expect(await store.getReadyTimers()).toEqual([
+      expect.objectContaining({ executionId: "e1", type: "retry" }),
+    ]);
+    expect(await store.peekNextSignalWaiter("e1", "paid")).toBeNull();
+    await store.releaseLock!("execution:e1", lockId);
+  });
+
   it("still resumes when signal-current cleanup fails after delivery commits", async () => {
     class CleanupFailingStore extends MemoryStore {
       override async saveExecutionIfStatus(
@@ -289,7 +315,10 @@ describe("durable: DurableService - signals delivery", () => {
       undefined,
     );
 
-    expect(processExecution).toHaveBeenCalledWith("e1");
+    expect(processExecution).toHaveBeenCalledWith("e1", {
+      waitForLease: false,
+      reportLeaseUnavailable: true,
+    });
     expect((await store.getStepResult("e1", "__signal:paid"))?.result).toEqual({
       state: "completed",
       payload: { paidAt: 15 },
@@ -339,7 +368,7 @@ describe("durable: DurableService - signals delivery", () => {
     });
   });
 
-  it("buffers waiting signal steps that were persisted without a waiter index", async () => {
+  it("rejects signals for waiting signal steps that were persisted without a waiter index", async () => {
     const base = new MemoryStore();
     const store = createBareStore(base);
     const service = new DurableService({
@@ -355,20 +384,17 @@ describe("durable: DurableService - signals delivery", () => {
       completedAt: new Date(),
     });
 
-    await service.signal("e1", Paid, { paidAt: 8 });
+    await expect(
+      service.signal("e1", Paid, { paidAt: 8 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect((await base.getStepResult("e1", "__signal:paid"))?.result).toEqual({
       state: "waiting",
     });
-    await expect(base.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 8 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 8 } })],
-    });
+    await expect(base.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
-  it("buffers indexed waits when no waiter index exists yet", async () => {
+  it("rejects signals for indexed waits when no waiter index exists yet", async () => {
     const base = new MemoryStore();
     const store = createBareStore(base);
     const service = new DurableService({
@@ -384,17 +410,14 @@ describe("durable: DurableService - signals delivery", () => {
       completedAt: new Date(),
     });
 
-    await service.signal("e1", Paid, { paidAt: 9 });
+    await expect(
+      service.signal("e1", Paid, { paidAt: 9 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect((await base.getStepResult("e1", "__signal:paid:1"))?.result).toEqual(
       { state: "waiting" },
     );
-    await expect(base.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 9 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 9 } })],
-    });
+    await expect(base.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("cleans up timers from indexed waiters even when the waiting step omits timerId", async () => {
@@ -428,7 +451,7 @@ describe("durable: DurableService - signals delivery", () => {
     );
   });
 
-  it("buffers when no indexed waiter exists", async () => {
+  it("rejects signals when no indexed waiter exists", async () => {
     const base = new MemoryStore();
     const store = createBareStore(base);
     const service = new DurableService({
@@ -444,14 +467,11 @@ describe("durable: DurableService - signals delivery", () => {
       completedAt: new Date(),
     });
 
-    await service.signal("e1", Paid, { paidAt: 13 });
+    await expect(
+      service.signal("e1", Paid, { paidAt: 13 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
-    await expect(base.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 13 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 13 } })],
-    });
+    await expect(base.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("skips unrelated waiters that belong to a different signal", async () => {
@@ -487,7 +507,7 @@ describe("durable: DurableService - signals delivery", () => {
     );
   });
 
-  it("queues a signal when no waiter exists", async () => {
+  it("rejects a signal when no waiter exists", async () => {
     const base = new MemoryStore();
     const store = createBareStore(base);
     const service = new DurableService({
@@ -497,14 +517,11 @@ describe("durable: DurableService - signals delivery", () => {
 
     await base.saveExecution(sleepingExecution());
 
-    await service.signal("e1", Paid, { paidAt: 11 });
+    await expect(
+      service.signal("e1", Paid, { paidAt: 11 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
-    await expect(base.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 11 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 11 } })],
-    });
+    await expect(base.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("delivers indexed signal waiters without scanning step history", async () => {

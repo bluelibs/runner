@@ -1,3 +1,4 @@
+import { durableSignalNotWaitingError } from "../../../../../errors";
 import { DurableService } from "../../../../durable/core/DurableService";
 import { waitForSignalDurably } from "../../../../durable/core/durable-context/DurableContext.waitForSignal";
 import { ExecutionStatus } from "../../../../durable/core/types";
@@ -14,9 +15,13 @@ import {
 
 describe("durable: DurableService signal buffering replay", () => {
   it("replays buffered signals across service recreation and completes the waiting step", async () => {
-    const { base, service } = await signalSetup({ queue: false });
+    const { base } = await signalSetup({ queue: false });
 
-    await service.signal("e1", Paid, { paidAt: 22 });
+    await base.bufferSignalRecord("e1", Paid.id, {
+      id: "legacy",
+      payload: { paidAt: 22 },
+      receivedAt: new Date(),
+    });
     expect(await base.getSignalState("e1", "paid")).toEqual({
       executionId: "e1",
       signalId: "paid",
@@ -48,7 +53,7 @@ describe("durable: DurableService signal buffering replay", () => {
     ]);
   });
 
-  it("signal journals payloads when indexed signal slots are already consumed without a waiter", async () => {
+  it("signal rejects delivery when indexed signal slots are already consumed without a waiter", async () => {
     class InfiniteSignalStore extends MemoryStore {
       override async getStepResult(executionId: string, stepId: string) {
         if (stepId.startsWith("__signal:paid:")) {
@@ -77,13 +82,8 @@ describe("durable: DurableService signal buffering replay", () => {
 
     await expect(
       service.signal("e1", Paid, { paidAt: 1 }),
-    ).resolves.toBeUndefined();
-    await expect(store.getSignalState!("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 1 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 1 } })],
-    });
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
+    await expect(store.getSignalState!("e1", "paid")).resolves.toBeNull();
   });
 
   it("signal does not resume when the execution becomes terminal after delivery", async () => {

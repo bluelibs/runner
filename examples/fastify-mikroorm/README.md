@@ -90,7 +90,7 @@ npm start
 Schema (via migrations) includes `users` and `posts` tables with a relation (`posts.author_id -> users.id`).
 Users also have `password_hash` and `password_salt` columns.
 
-Fixtures: The app seeds a few demo users and posts the first time it runs against an empty DB. See `src/db/resources/fixtures.resource.ts`.
+The app seeds demo users and posts into an empty database only in development and tests. If an earlier version seeded a deployed database, rotate the demo credentials or remove those accounts before exposing the service. See `src/db/resources/fixtures.resource.ts`.
 
 Migrations workflow:
 

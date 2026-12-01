@@ -4,7 +4,7 @@
  * Handlers take parsed input and return `{ status, body }` so they stay
  * decoupled from the `node:http` transport (and easy to drive in tests).
  */
-import { errors } from "@bluelibs/runner";
+import { errors, type IEventDefinition } from "@bluelibs/runner";
 import {
   createDurableAuditEntryId,
   CronParser,
@@ -637,11 +637,29 @@ export async function sendSignal(
   }
   const execution = await requireExecution(handles, id);
   if (!execution) return notFound(`Unknown execution '${id}'.`);
-  if (isTerminalStatus(execution.status)) {
+  if (
+    isTerminalStatus(execution.status) &&
+    execution.status !== "continued_as_new"
+  ) {
     return conflict(
-      `Execution '${id}' is already ${execution.status}; signals are ignored.`,
+      `Execution '${id}' is already ${execution.status}; it cannot receive signals.`,
     );
   }
+  const deliver = async <TPayload>(
+    definition: IEventDefinition<TPayload>,
+    payload: TPayload,
+  ): Promise<ApiResponse> => {
+    try {
+      await handles.durable.signal(id, definition, payload);
+      return accepted({ delivered: true });
+    } catch (error) {
+      if (errors.durableSignalNotWaitingError.is(error)) {
+        return conflict(error.message);
+      }
+      throw error;
+    }
+  };
+
   switch (signal) {
     case PaymentConfirmed.id: {
       const validated = validateApiPayload(
@@ -650,12 +668,7 @@ export async function sendSignal(
         payload,
       );
       if (!validated.ok) return validated.response;
-      await handles.durable.signal(
-        id,
-        PaymentConfirmed,
-        validated.value,
-      );
-      break;
+      return deliver(PaymentConfirmed, validated.value);
     }
     case EmailVerified.id: {
       const validated = validateApiPayload(
@@ -664,12 +677,7 @@ export async function sendSignal(
         payload,
       );
       if (!validated.ok) return validated.response;
-      await handles.durable.signal(
-        id,
-        EmailVerified,
-        validated.value,
-      );
-      break;
+      return deliver(EmailVerified, validated.value);
     }
     case IncidentAcknowledged.id: {
       const validated = validateApiPayload(
@@ -678,12 +686,7 @@ export async function sendSignal(
         payload,
       );
       if (!validated.ok) return validated.response;
-      await handles.durable.signal(
-        id,
-        IncidentAcknowledged,
-        validated.value,
-      );
-      break;
+      return deliver(IncidentAcknowledged, validated.value);
     }
     case ApprovalDecision.id: {
       const validated = validateApiPayload(
@@ -692,19 +695,13 @@ export async function sendSignal(
         payload,
       );
       if (!validated.ok) return validated.response;
-      await handles.durable.signal(
-        id,
-        ApprovalDecision,
-        validated.value,
-      );
-      break;
+      return deliver(ApprovalDecision, validated.value);
     }
     default:
       return badRequest(
         `Unknown signal '${signal}'. Known: ${Object.keys(SIGNALS_BY_ID).join(", ")}.`,
       );
   }
-  return accepted({ delivered: true });
 }
 
 export async function cancelExecution(

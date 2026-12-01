@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_PAYLOAD_BYTES } from "../../../serializer/deserialization-limits";
 import * as amqplibModule from "../../durable/optionalDeps/amqplib";
 import { RabbitMQEventLaneQueue } from "../../event-lanes/RabbitMQEventLaneQueue";
 
@@ -196,6 +197,67 @@ describe("event-lanes: RabbitMQEventLaneQueue", () => {
         error: expect.any(Error),
       }),
     );
+  });
+
+  it("rejects oversized envelopes before converting the delivery to a string", async () => {
+    await queue.init();
+    let consumer: ((message: { content: Buffer }) => Promise<void>) | undefined;
+    channelMock.consume.mockImplementation(async (_queue: string, handler) => {
+      consumer = handler;
+    });
+    const handler = jest.fn();
+    await queue.consume(handler);
+
+    const message = { content: Buffer.alloc(DEFAULT_MAX_PAYLOAD_BYTES + 1) };
+    const toString = jest.spyOn(message.content, "toString");
+    await consumer?.(message);
+
+    expect(toString).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+    expect(channelMock.nack).toHaveBeenCalledWith(message, false, false);
+  });
+
+  it("refuses to publish an event whose envelope exceeds the receive limit", async () => {
+    await queue.init();
+    await expect(
+      queue.enqueue({
+        laneId: "lane.a",
+        eventId: "event.a",
+        payload: " ".repeat(DEFAULT_MAX_PAYLOAD_BYTES),
+        source: { kind: "runtime", id: "tests" },
+      }),
+    ).rejects.toThrow("Serializer payload byte limit exceeded");
+
+    expect(channelMock.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it("dead-letters a legacy envelope when retry metadata would exceed the limit", async () => {
+    await queue.init();
+    let consumer: ((message: { content: Buffer }) => Promise<void>) | undefined;
+    channelMock.consume.mockImplementation(async (_queue: string, handler) => {
+      consumer = handler;
+    });
+    const handler = jest.fn(async () => queue.nack("legacy-event", true));
+    await queue.consume(handler);
+
+    const legacyEnvelope = {
+      id: "legacy-event",
+      laneId: "lane.a",
+      eventId: "event.a",
+      payload: "{}",
+      source: { kind: "runtime", id: "tests" },
+    };
+    const envelopeBytes = Buffer.byteLength(JSON.stringify(legacyEnvelope));
+    legacyEnvelope.payload += " ".repeat(
+      DEFAULT_MAX_PAYLOAD_BYTES - envelopeBytes,
+    );
+    const message = { content: Buffer.from(JSON.stringify(legacyEnvelope)) };
+    await consumer?.(message);
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(channelMock.sendToQueue).not.toHaveBeenCalled();
+    expect(channelMock.ack).not.toHaveBeenCalled();
+    expect(channelMock.nack).toHaveBeenCalledWith(message, false, false);
   });
 
   it("nacks messages without required fields", async () => {
