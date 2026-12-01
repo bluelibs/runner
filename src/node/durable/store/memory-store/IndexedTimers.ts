@@ -15,12 +15,15 @@ function timerScheduleKey(timer: Timer): string {
 export class IndexedTimers extends Map<string, Timer> {
   private readonly byExecution = new Map<string, Set<string>>();
   private readonly pendingByFireAt = new OrderedKeys();
+  private readonly scheduleKeyById = new Map<string, string>();
 
   override set(id: string, timer: Timer): this {
     this.delete(id);
     super.set(id, timer);
     if (timer.status === TimerStatus.Pending) {
-      this.pendingByFireAt.add(timerScheduleKey(timer));
+      const scheduleKey = timerScheduleKey(timer);
+      this.pendingByFireAt.add(scheduleKey);
+      this.scheduleKeyById.set(id, scheduleKey);
       if (timer.executionId) {
         const ids =
           this.byExecution.get(timer.executionId) ?? new Set<string>();
@@ -34,8 +37,10 @@ export class IndexedTimers extends Map<string, Timer> {
   override delete(id: string): boolean {
     const timer = this.get(id);
     if (timer) {
-      if (timer.status === TimerStatus.Pending) {
-        this.pendingByFireAt.delete(timerScheduleKey(timer));
+      const scheduleKey = this.scheduleKeyById.get(id);
+      if (scheduleKey !== undefined) {
+        this.pendingByFireAt.delete(scheduleKey);
+        this.scheduleKeyById.delete(id);
       }
       if (timer.executionId) {
         const ids = this.byExecution.get(timer.executionId);
@@ -50,6 +55,7 @@ export class IndexedTimers extends Map<string, Timer> {
     super.clear();
     this.byExecution.clear();
     this.pendingByFireAt.clear();
+    this.scheduleKeyById.clear();
   }
 
   forExecution(executionId: string): Timer[] {

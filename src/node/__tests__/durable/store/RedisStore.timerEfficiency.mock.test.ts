@@ -97,11 +97,18 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
     );
   });
 
-  it("commits sleep timers atomically and clears matching sleeping current", async () => {
+  it("commits sleep timers atomically and handles stale steps, CAS retries, and invalid responses", async () => {
     const { redisMock, store } = harness;
     const now = new Date("2026-01-01T00:00:00.000Z");
+    const mockPipeline = (results: Array<[unknown, unknown]> | null) => {
+      redisMock.pipeline.mockReturnValueOnce({
+        get: jest.fn().mockReturnThis(),
+        hget: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue(results),
+      });
+    };
 
-    redisMock.eval.mockResolvedValueOnce("bad-shape" as never);
+    mockPipeline(null);
     await expect(
       store.commitSleepTimer({
         executionId: "e1",
@@ -109,9 +116,26 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
         timerId: "t1",
         completedAt: now,
       }),
-    ).rejects.toThrow("Unexpected Redis commitSleepTimer response shape");
+    ).rejects.toThrow(
+      "Unexpected Redis commitSleepTimer pipeline response shape",
+    );
 
-    redisMock.eval.mockResolvedValueOnce([0] as never);
+    mockPipeline([[null, null]]);
+    await expect(
+      store.commitSleepTimer({
+        executionId: "e1",
+        stepId: "__sleep:0",
+        timerId: "t1",
+        completedAt: now,
+      }),
+    ).rejects.toThrow(
+      "Unexpected Redis commitSleepTimer pipeline response shape",
+    );
+
+    mockPipeline([
+      [null, null],
+      [null, null],
+    ]);
     await expect(
       store.commitSleepTimer({
         executionId: "e1",
@@ -121,6 +145,33 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
       }),
     ).resolves.toEqual({ completed: false, execution: null });
 
+    mockPipeline([
+      [
+        null,
+        serializer.stringify({
+          executionId: "e1",
+          stepId: "__sleep:0",
+          result: { state: "sleeping", timerId: "other-timer" },
+          completedAt: now,
+        }),
+      ],
+      [null, null],
+    ]);
+    await expect(
+      store.commitSleepTimer({
+        executionId: "e1",
+        stepId: "__sleep:0",
+        timerId: "t1",
+        completedAt: now,
+      }),
+    ).resolves.toEqual({ completed: false, execution: null });
+
+    const sleepingStepJson = serializer.stringify({
+      executionId: "e1",
+      stepId: "__sleep:0",
+      result: { state: "sleeping", timerId: "t1", fireAtMs: now.getTime() },
+      completedAt: now,
+    });
     const sleepingExec: Execution = {
       id: "e1",
       workflowKey: "wf",
@@ -140,10 +191,13 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
       createdAt: now,
       updatedAt: now,
     };
+
     redisMock.eval.mockClear();
-    redisMock.eval
-      .mockResolvedValueOnce([1, serializer.stringify(sleepingExec)] as never)
-      .mockResolvedValueOnce(1 as never);
+    mockPipeline([
+      [null, sleepingStepJson],
+      [null, serializer.stringify(sleepingExec)],
+    ]);
+    redisMock.eval.mockResolvedValueOnce(1 as never);
 
     const committed = await store.commitSleepTimer({
       executionId: "e1",
@@ -153,17 +207,96 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
     });
     expect(committed.completed).toBe(true);
     expect(committed.execution?.current).toBeUndefined();
-    expect(redisMock.eval).toHaveBeenCalledTimes(2);
+    expect(redisMock.eval).toHaveBeenCalledTimes(1);
 
-    redisMock.eval.mockResolvedValueOnce([1, false] as never);
+    // Missing execution still commits the step cleanly without clearing current.
+    mockPipeline([
+      [null, sleepingStepJson],
+      [null, null],
+    ]);
+    redisMock.eval.mockResolvedValueOnce(1 as never);
     await expect(
       store.commitSleepTimer({
         executionId: "e2",
         stepId: "__sleep:0",
-        timerId: "t2",
+        timerId: "t1",
         completedAt: now,
       }),
     ).resolves.toEqual({ completed: true, execution: null });
+
+    // Concurrent step modification returns completed: false.
+    mockPipeline([
+      [null, sleepingStepJson],
+      [null, null],
+    ]);
+    redisMock.eval.mockResolvedValueOnce(0 as never);
+    await expect(
+      store.commitSleepTimer({
+        executionId: "e2",
+        stepId: "__sleep:0",
+        timerId: "t1",
+        completedAt: now,
+      }),
+    ).resolves.toEqual({ completed: false, execution: null });
+
+    // Concurrent execution change (-1) retries and succeeds on next CAS attempt.
+    mockPipeline([
+      [null, sleepingStepJson],
+      [null, serializer.stringify(sleepingExec)],
+    ]);
+    mockPipeline([
+      [null, sleepingStepJson],
+      [
+        null,
+        serializer.stringify({
+          ...sleepingExec,
+          status: ExecutionStatus.Running,
+        }),
+      ],
+    ]);
+    redisMock.eval
+      .mockResolvedValueOnce(-1 as never)
+      .mockResolvedValueOnce(1 as never);
+    const retried = await store.commitSleepTimer({
+      executionId: "e1",
+      stepId: "__sleep:0",
+      timerId: "t1",
+      completedAt: now,
+    });
+    expect(retried.completed).toBe(true);
+    expect(retried.execution?.status).toBe(ExecutionStatus.Running);
+
+    // Unexpected eval shape fails fast.
+    mockPipeline([
+      [null, sleepingStepJson],
+      [null, null],
+    ]);
+    redisMock.eval.mockResolvedValueOnce("bad-shape" as never);
+    await expect(
+      store.commitSleepTimer({
+        executionId: "e1",
+        stepId: "__sleep:0",
+        timerId: "t1",
+        completedAt: now,
+      }),
+    ).rejects.toThrow("Unexpected Redis commitSleepTimer response shape");
+
+    // Exhausting CAS retries fails fast with invariant error.
+    for (let i = 0; i < 5; i += 1) {
+      mockPipeline([
+        [null, sleepingStepJson],
+        [null, null],
+      ]);
+      redisMock.eval.mockResolvedValueOnce(-1 as never);
+    }
+    await expect(
+      store.commitSleepTimer({
+        executionId: "e1",
+        stepId: "__sleep:0",
+        timerId: "t1",
+        completedAt: now,
+      }),
+    ).rejects.toThrow("Failed to atomically commit sleep timer 't1'");
   });
 
   it("batches claim checks with MGET and caps scanBatch at 250", async () => {

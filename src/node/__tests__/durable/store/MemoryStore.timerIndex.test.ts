@@ -140,5 +140,36 @@ describe("durable: MemoryStore timer index and bounded claims", () => {
 
     const claimed = await store.claimReadyTimers(new Date(100), 1, "w1", 5_000);
     expect(claimed.map((timer) => timer.id)).toEqual(["t2"]);
+
+    // Mutating returned timer Date does not affect store index readiness.
+    claimed[0].fireAt.setTime(999_999);
+    expect(
+      (await store.getReadyTimers(new Date(100))).map((timer) => timer.id),
+    ).toEqual(["t1", "t2", "t3"]);
+  });
+
+  it("isolates fireAt Date mutations across createTimer, getReadyTimers, and claimReadyTimers", async () => {
+    const store = new MemoryStore();
+    const callerFireAt = new Date(50);
+    await store.createTimer({
+      id: "isolated",
+      type: TimerType.Sleep,
+      fireAt: callerFireAt,
+      status: TimerStatus.Pending,
+    });
+
+    // Mutating caller's Date after createTimer must not shift stored fireAt or corrupt index deletion.
+    callerFireAt.setTime(9_999_999);
+
+    const ready = await store.getReadyTimers(new Date(50));
+    expect(ready.map((timer) => timer.id)).toEqual(["isolated"]);
+    ready[0].fireAt.setTime(8_888_888);
+
+    const claimed = await store.claimReadyTimers(new Date(50), 1, "w1", 5_000);
+    expect(claimed.map((timer) => timer.id)).toEqual(["isolated"]);
+    claimed[0].fireAt.setTime(7_777_777);
+
+    await store.deleteTimer("isolated");
+    expect(await store.getReadyTimers(new Date(8.64e15))).toEqual([]);
   });
 });

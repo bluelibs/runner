@@ -169,7 +169,10 @@ export const cloneAuditEntry = (
   ...entry,
 });
 
-export const cloneTimer = (timer: Timer): Timer => ({ ...timer });
+export const cloneTimer = (timer: Timer): Timer => ({
+  ...timer,
+  fireAt: new Date(timer.fireAt.getTime()),
+});
 
 export const cloneSchedule = (schedule: Schedule): Schedule => ({
   ...schedule,

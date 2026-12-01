@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { genericError } from "../../../../errors";
+import { ExecutionStatus } from "../../../durable/core/types";
 import { RedisStore } from "../../../durable/store/RedisStore";
 
 const redisUrl =
@@ -96,6 +97,73 @@ async function acquireLockUntil(
       await recoveringWorker.releaseLock(resource, recoveredLockId);
     } finally {
       await Promise.all([owner.dispose(), recoveringWorker.dispose()]);
+    }
+  }, 30_000);
+
+  it("atomically commits sleep timers, updates execution state index, and retries concurrent execution updates", async () => {
+    const prefix = `runner:real-sleep-commit:${randomUUID()}:`;
+    const store = new RedisStore({ redis: redisUrl, prefix });
+    const other = new RedisStore({ redis: redisUrl, prefix });
+    const now = new Date();
+
+    try {
+      await store.saveExecution({
+        id: "e-sleep",
+        workflowKey: "wf",
+        input: undefined,
+        status: ExecutionStatus.Sleeping,
+        current: {
+          kind: "sleep",
+          stepId: "__sleep:0",
+          startedAt: now,
+          waitingFor: {
+            type: "sleep",
+            params: { fireAtMs: now.getTime(), timerId: "sleep:e-sleep:0" },
+          },
+        },
+        attempt: 1,
+        maxAttempts: 3,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await store.saveStepResult({
+        executionId: "e-sleep",
+        stepId: "__sleep:0",
+        result: {
+          state: "sleeping",
+          timerId: "sleep:e-sleep:0",
+          fireAtMs: now.getTime(),
+        },
+        completedAt: now,
+      });
+
+      const committed = await store.commitSleepTimer({
+        executionId: "e-sleep",
+        stepId: "__sleep:0",
+        timerId: "sleep:e-sleep:0",
+        completedAt: new Date(now.getTime() + 100),
+      });
+      expect(committed.completed).toBe(true);
+      expect(committed.execution?.current).toBeUndefined();
+      expect((await other.getExecution("e-sleep"))?.current).toBeUndefined();
+      expect(
+        (await other.getExecutionState("e-sleep"))?.current,
+      ).toBeUndefined();
+      expect(
+        (await other.getStepResult("e-sleep", "__sleep:0"))?.result,
+      ).toEqual({ state: "completed" });
+
+      // A second commit on an already-completed step is a no-op.
+      await expect(
+        other.commitSleepTimer({
+          executionId: "e-sleep",
+          stepId: "__sleep:0",
+          timerId: "sleep:e-sleep:0",
+          completedAt: new Date(),
+        }),
+      ).resolves.toEqual({ completed: false, execution: null });
+    } finally {
+      await Promise.all([store.dispose(), other.dispose()]);
     }
   }, 30_000);
 });

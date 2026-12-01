@@ -621,7 +621,7 @@ export class MemoryStore implements IDurableStore {
         continue;
       }
 
-      claimedTimers.push({ ...current });
+      claimedTimers.push(cloneTimer(current));
     }
 
     return claimedTimers;

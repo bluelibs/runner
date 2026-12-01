@@ -1,13 +1,23 @@
-import { durableStoreShapeError } from "../../../errors";
+import {
+  durableExecutionInvariantError,
+  durableStoreShapeError,
+} from "../../../errors";
 import {
   ExecutionStatus,
   TimerStatus,
   type Execution,
+  type StepResult,
   type Timer,
 } from "../core/types";
-import { saveExecutionIfStatus } from "./RedisStore.executionState";
+import { parseSleepState } from "../core/utils";
+import {
+  executionIndexArgs,
+  writeExecutionIndexScript,
+} from "./RedisStore.executionIndex";
 import type { RedisStoreRuntime } from "./RedisStore.runtime";
 import { executionTimerIndexKey } from "./RedisStore.recovery";
+
+const MAX_SLEEP_COMMIT_ATTEMPTS = 5;
 
 function parsePendingTimerPayloads(
   runtime: RedisStoreRuntime,
@@ -134,7 +144,7 @@ export async function claimReadyTimers(
       local claimed = {}
       local offset = 0
       local scanned = 0
-      local maxScanned = math.max(limit * 50, 2000)
+      local maxScanned = math.max(limit * 20, 1000)
 
       while #claimed < limit and scanned < maxScanned do
         local timerIds = redis.call(
@@ -366,66 +376,114 @@ export async function commitSleepTimer(
     result: { state: "completed" },
     completedAt: params.completedAt,
   });
+  const stepKey = runtime.stepBucketKey(params.executionId);
+  const execKey = runtime.executionKey(params.executionId);
+  const metadataKey = runtime.k("execution_index_metadata");
+  const statesKey = runtime.k("execution_index_states");
 
-  const outcome = await runtime.redis.eval(
-    `
-      local stepPayload = redis.call("hget", KEYS[1], ARGV[1])
-      if not stepPayload then
-        return { 0 }
-      end
+  for (let attempt = 0; attempt < MAX_SLEEP_COMMIT_ATTEMPTS; attempt += 1) {
+    const pipeline = runtime.redis.pipeline();
+    pipeline.hget(stepKey, params.stepId);
+    pipeline.get(execKey);
+    const results = await pipeline.exec();
+    if (!results || results.length < 2) {
+      durableStoreShapeError.throw({
+        message: "Unexpected Redis commitSleepTimer pipeline response shape",
+      });
+    }
 
-      local okStep, step = pcall(cjson.decode, stepPayload)
-      if not okStep or type(step) ~= "table" or type(step.result) ~= "table" then
-        return { 0 }
-      end
-      if step.result.state ~= "sleeping" or step.result.timerId ~= ARGV[2] then
-        return { 0 }
-      end
+    const rawStep = runtime.parseRedisString(results![0][1]);
+    const rawExec = runtime.parseRedisString(results![1][1]);
+    if (!rawStep) {
+      return { completed: false, execution: null };
+    }
 
-      redis.call("hset", KEYS[1], ARGV[1], ARGV[3])
-      local execPayload = redis.call("get", KEYS[2])
-      return { 1, execPayload or false }
-    `,
-    2,
-    runtime.stepBucketKey(params.executionId),
-    runtime.executionKey(params.executionId),
-    params.stepId,
-    params.timerId,
-    completedPayload,
-  );
+    const step = runtime.serializer.parse<StepResult>(rawStep);
+    const state = parseSleepState(step.result);
+    if (state?.state !== "sleeping" || state.timerId !== params.timerId) {
+      return { completed: false, execution: null };
+    }
 
-  if (!Array.isArray(outcome)) {
+    const execution = rawExec
+      ? (runtime.serializer.parse(rawExec) as Execution)
+      : null;
+    const shouldClearCurrent =
+      execution !== null &&
+      execution.status === ExecutionStatus.Sleeping &&
+      execution.current?.stepId === params.stepId &&
+      execution.current.kind === "sleep";
+
+    let clearedExecution: Execution | null = null;
+    let clearedPayload = "";
+    let indexMeta = "";
+    let indexState = "";
+    if (shouldClearCurrent) {
+      clearedExecution = {
+        ...execution,
+        current: undefined,
+        updatedAt: params.completedAt,
+      };
+      clearedPayload = runtime.serializer.stringify(clearedExecution);
+      [indexMeta, indexState] = executionIndexArgs(runtime, clearedExecution);
+    }
+
+    const outcome = await runtime.redis.eval(
+      `
+        if redis.call("hget", KEYS[1], ARGV[1]) ~= ARGV[2] then
+          return 0
+        end
+
+        local currentExec = redis.call("get", KEYS[2]) or ""
+        if currentExec ~= ARGV[4] then
+          return -1
+        end
+
+        redis.call("hset", KEYS[1], ARGV[1], ARGV[3])
+        if ARGV[5] == "1" then
+          redis.call("set", KEYS[2], ARGV[6])
+          ${writeExecutionIndexScript("KEYS[3]", "KEYS[4]", {
+            idArg: "ARGV[7]",
+            indexArg: "ARGV[8]",
+            stateArg: "ARGV[9]",
+          })}
+        end
+        return 1
+      `,
+      4,
+      stepKey,
+      execKey,
+      metadataKey,
+      statesKey,
+      params.stepId,
+      rawStep,
+      completedPayload,
+      rawExec ?? "",
+      shouldClearCurrent ? "1" : "0",
+      clearedPayload,
+      params.executionId,
+      indexMeta,
+      indexState,
+    );
+
+    if (outcome === 1) {
+      return {
+        completed: true,
+        execution: clearedExecution ?? execution,
+      };
+    }
+    if (outcome === 0) {
+      return { completed: false, execution: null };
+    }
+    if (outcome === -1) {
+      continue;
+    }
+
     durableStoreShapeError.throw({
       message: "Unexpected Redis commitSleepTimer response shape",
     });
   }
 
-  const parts = outcome as unknown[];
-  if (Number(parts[0]) !== 1) {
-    return { completed: false, execution: null };
-  }
-
-  const rawExec = runtime.parseRedisString(parts[1]);
-  const execution = rawExec
-    ? (runtime.serializer.parse(rawExec) as Execution)
-    : null;
-
-  if (
-    execution &&
-    execution.status === ExecutionStatus.Sleeping &&
-    execution.current?.stepId === params.stepId &&
-    execution.current.kind === "sleep"
-  ) {
-    const clearedExecution: Execution = {
-      ...execution,
-      current: undefined,
-      updatedAt: params.completedAt,
-    };
-    await saveExecutionIfStatus(runtime, clearedExecution, [
-      ExecutionStatus.Sleeping,
-    ]);
-    return { completed: true, execution: clearedExecution };
-  }
-
-  return { completed: true, execution };
+  return durableExecutionInvariantError.throw({
+    message: `Failed to atomically commit sleep timer '${params.timerId}' after ${MAX_SLEEP_COMMIT_ATTEMPTS} concurrent execution updates.`,
+  });
 }
