@@ -120,6 +120,7 @@ RPC Lanes route lane-assigned tasks/events across runners using profile/topology
 - Exposure `http.auth` and lane JWT auth are separate:
   - `exposure.http.auth` gates HTTP endpoint access.
   - `binding.auth` gates lane authorization for task/event execution.
+  - Upgrading from 6.10 requires a coordinated rollout of JWT-signed network peers because 6.11 changes the body/context signature format. Set `retry: { maxAttempts: 3 }` on idempotent or deduplicated bindings that relied on the 6.10 retry default. See [the upgrade guide](REMOTE_LANES.md#upgrading-from-610).
   - Set `bindings[].replayProtection: true` on signed network RPC producer and receiver bindings. On every serving profile, use `exposure.requestReceiptStore` with a shared durable `RpcLaneRequestReceiptStore` resource.
   - Retries reuse one signed request ID. The store atomically admits the first request within the signed time window. A duplicate returns `409 RPC_REQUEST_DUPLICATE`, a different request under the same ID returns `409 RPC_REQUEST_ID_CONFLICT`, and an uncertain store write fails closed. A lost task result requires application reconciliation.
 - Communicator resources are container-aware and can use:

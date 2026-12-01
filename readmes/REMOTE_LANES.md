@@ -590,6 +590,24 @@ sequenceDiagram
     end
 ```
 
+### Upgrading from 6.10
+
+**JWT-signed network RPC.** In 6.10 the request digest hashes the JSON body
+concatenated with the forwarded async-context header. In 6.11 the digest binds
+the body and context as separate values. The server verifies the digest against
+the received JSON before deserialization. A 6.10 peer and a 6.11 peer compute
+different digests for the same request, so upgrade the signed callers and
+servers together. This applies with or without `replayProtection`. For raw or
+multipart uploads, use a separate lane with `binding.auth: { mode: "none" }`
+and enforce access through `exposure.http.auth`.
+
+**Default retries.** Lane-routed network calls without `retry.maxAttempts`
+make one total attempt in 6.11. In 6.10 they could make up to three. A timeout
+or lost reply can follow a committed remote effect. To keep the previous
+budget on a binding that carries idempotent or deduplicated operations, set
+`retry: { maxAttempts: 3 }`. A configured attempt count continues to apply to
+replayable calls. Lane-routed uploads are single-attempt calls.
+
 ### Retry Policy
 
 RPC calls make one attempt by default. A lost response can follow a successful remote execution. Set a higher `retry.maxAttempts` for operations that are idempotent or have application-level deduplication. A catalog lane that serves idempotent lookups can opt in.
