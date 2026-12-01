@@ -4,6 +4,7 @@ import { DurableService } from "../../../../durable/core/DurableService";
 import { WaitManager } from "../../../../durable/core/managers/WaitManager";
 import { MemoryEventBus } from "../../../../durable/bus/MemoryEventBus";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
+import { okTask } from "../../helpers/DurableService.unit.helpers";
 
 const Paid = defineEvent<{ paidAt: number }>({ id: "paid" });
 
@@ -96,6 +97,24 @@ describe("durable: finite wait durations", () => {
         }),
       ).rejects.toThrow(/Invalid wait poll interval/);
       expect(getExecution).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ waitPollIntervalMs: 0 }, { waitTimeout: Number.NaN }])(
+    "rejects invalid startAndWait options %p before persisting a workflow",
+    async (options) => {
+      const store = new MemoryStore();
+      const saveExecution = jest.spyOn(store, "saveExecution");
+      const task = okTask("invalid-wait-options");
+      const service = new DurableService({ store, tasks: [task] });
+      try {
+        await expect(
+          service.startAndWait(task, undefined, options),
+        ).rejects.toThrow(/Invalid wait (poll interval|timeout)/);
+        expect(saveExecution).not.toHaveBeenCalled();
+      } finally {
+        await service.stop();
+      }
     },
   );
 });

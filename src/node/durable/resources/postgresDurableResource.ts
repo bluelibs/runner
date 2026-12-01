@@ -100,10 +100,6 @@ export const postgresDurableResource = r
       namespace: configuredNamespace ?? this.id,
       busPrefix: eventBusConfig?.prefix,
       queueName: config.queue?.name,
-      deadLetterQueueName:
-        config.queue?.transport === "redis-streams"
-          ? undefined
-          : config.queue?.deadLetter,
     });
     const baseLogger =
       config.logger ??

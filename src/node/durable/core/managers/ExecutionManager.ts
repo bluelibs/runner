@@ -43,6 +43,7 @@ import {
 import { restartExecution as restartExecutionFlow } from "./ExecutionManager.restart";
 import { applyToContinuationTip } from "./ExecutionManager.chainTip";
 import { assertExecutionTuningConfig } from "./ExecutionManager.config";
+import { assertFiniteDurationMs, assertWaitPollIntervalMs } from "../utils";
 
 type AnyTask = ITask<any, Promise<any>, any, any, any, any>;
 
@@ -220,11 +221,15 @@ export class ExecutionManager {
     input?: unknown,
     options?: StartAndWaitOptions,
   ): Promise<DurableStartAndWaitResult<unknown>> {
-    const executionId = await this.start(taskRef, input, options);
-    const data = await this.waitManager.waitForResult(executionId, {
+    const waitOptions = {
       timeout: options?.waitTimeout,
       waitPollIntervalMs: options?.waitPollIntervalMs,
-    });
+    };
+    // Validate before starting a workflow whose execution ID the caller cannot receive.
+    assertFiniteDurationMs("wait timeout", waitOptions.timeout);
+    assertWaitPollIntervalMs(waitOptions.waitPollIntervalMs);
+    const executionId = await this.start(taskRef, input, options);
+    const data = await this.waitManager.waitForResult(executionId, waitOptions);
     return { durable: { executionId }, data };
   }
 

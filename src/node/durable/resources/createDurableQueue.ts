@@ -38,7 +38,7 @@ export interface RedisStreamsWorkflowQueueConfig extends WorkflowQueueOptions {
   transport: "redis-streams";
   /** Redis connection URL. Defaults to the store URL in the Redis preset. */
   url?: string;
-  /** Time in milliseconds before an abandoned delivery can be reclaimed. Defaults to 30000. */
+  /** Positive integer milliseconds before an idle delivery can be reclaimed. Defaults to 30000. */
   visibilityTimeoutMs?: number;
 }
 
@@ -83,7 +83,7 @@ export function createDurableQueue(
     queue: {
       name: isolation.queueName,
       quorum: config.quorum,
-      deadLetter: isolation.deadLetterQueueName,
+      deadLetter: config.deadLetter ?? isolation.deadLetterQueueName,
       messageTtl: config.messageTtl,
     },
   });

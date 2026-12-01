@@ -38,6 +38,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Command timer/waiting suites cover concurrent duplicate callers, final-drain admissions, polling while subscription is stalled, and new requests during older timer delivery. `RedisStore.commandTimers.real.integration.test.ts` checks shared FIFO/timer indexes across clients and uses Redis WATCH to prove repeated history phases do not write.
 - `PostgresEventBus.test.ts` covers listener reconnect, opaque wake-up routing, and disposal. The live PostgreSQL suite verifies that a separate Runner runtime receives a result before its first fallback poll, with a single-slot store pool.
 - Redis Streams integration tests verify actual broker reclaim, stale settlement, cooldown renewal, and dispatch through both the Redis and PostgreSQL workflow presets.
+- Redis Streams unit tests verify group recovery and malformed-message logging without infrastructure. PostgreSQL preset wiring covers Redis Streams in the config-only suite.
 - `SqliteStore.test.ts` verifies ordered batch timer claims on a connection with a 999-variable limit.
 - Test the public behavior and failure outcomes; use targeted internal tests for races and ownership.
 - Keep each `run(app)` isolated; dispose runtimes/backends, remove temporary files, and close sockets.

@@ -86,10 +86,6 @@ export const redisDurableResource = r
       storePrefix: config.store?.prefix,
       busPrefix: config.eventBus?.prefix,
       queueName: config.queue?.name,
-      deadLetterQueueName:
-        config.queue?.transport === "redis-streams"
-          ? undefined
-          : config.queue?.deadLetter,
     });
 
     const queue = createDurableQueue(

@@ -1,72 +1,25 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Logger } from "../../../../models/Logger";
 import { RedisStreamsQueue } from "../../../durable/queue/RedisStreamsQueue";
 import type { StreamEntry } from "../../../durable/queue/redisStreamsProtocol";
-import { createIORedisClient } from "../../../durable/optionalDeps/ioredis";
-import { createDurableQueue } from "../../../durable/resources/createDurableQueue";
-import { deriveDurableIsolation } from "../../../durable/resources/isolation";
+import { deferred, entry, setup } from "./redisStreamsQueue.mock";
 
 jest.mock("../../../durable/optionalDeps/ioredis");
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
-const entry: StreamEntry = [
-  "11-0",
-  [
-    "message",
-    JSON.stringify({
-      type: "execute",
-      payload: { executionId: "execution" },
-      maxAttempts: 3,
-      createdAt: 1000,
-    }),
-  ],
-];
-
-function setup() {
-  const nextIdleRead = deferred<null>();
-  const reader = {
-    xautoclaim: jest.fn(
-      async (): Promise<[string, StreamEntry[]]> => ["0-0", []],
-    ),
-    xreadgroup: jest.fn(
-      (): Promise<Array<[string, StreamEntry[]]> | null> =>
-        nextIdleRead.promise,
-    ),
-    disconnect: jest.fn(() => nextIdleRead.resolve(null)),
-  };
-  const client = {
-    xgroup: jest.fn(async (): Promise<unknown> => "OK"),
-    xautoclaim: jest.fn(async (): Promise<unknown> => ["0-0", []]),
-    duplicate: jest.fn(() => reader),
-    disconnect: jest.fn(),
-    xadd: jest.fn(async () => "11-0"),
-    eval: jest.fn(
-      async (_script: string, _keys: number, ..._options: unknown[]) => 1,
-    ),
-  };
-  jest.mocked(createIORedisClient).mockReturnValue(client);
-  const logger = { error: jest.fn(async () => {}) };
-  const queue = new RedisStreamsQueue({
-    url: "redis://localhost",
-    visibilityTimeoutMs: 30,
-    logger,
-  });
-  return { queue, reader, client, logger };
-}
-
 beforeEach(() => jest.clearAllMocks());
+
+it("rejects a visibility timeout that would make active deliveries immediately reclaimable", () => {
+  expect(
+    () =>
+      new RedisStreamsQueue({
+        url: "redis://localhost",
+        visibilityTimeoutMs: 0,
+      }),
+  ).toThrow();
+});
 
 it("shares concurrent initialization and refuses work before opening", async () => {
   const { queue, client } = setup();
+  client.xgroup.mockRejectedValueOnce(new Error("BUSYGROUP already exists"));
   const job = { type: "execute", payload: {}, maxAttempts: 3 } as const;
   await expect(queue.enqueue(job)).rejects.toThrow();
   await Promise.all([queue.init(), queue.init()]);
@@ -113,7 +66,8 @@ it("disposes a connection opened during shutdown before enabling the queue", asy
 });
 
 it("leaves an opening failure with the caller while shutdown completes", async () => {
-  const { queue, client } = setup();
+  const { client } = setup();
+  const queue = new RedisStreamsQueue({ url: "redis://localhost" });
   const group = deferred<never>();
   client.xgroup.mockReturnValueOnce(group.promise);
   const opened = queue.init();
@@ -136,6 +90,20 @@ it("stops a read that returns after cancellation without delivering the message"
   pending.resolve(["0-0", []]);
   await sleep(0);
   expect(reader.xreadgroup).not.toHaveBeenCalled();
+  await queue.dispose();
+});
+
+it("does not recreate a missing group after its reader was cancelled", async () => {
+  const { queue, reader, logger } = setup();
+  const pending = deferred<[string, StreamEntry[]]>();
+  reader.xautoclaim.mockReturnValueOnce(pending.promise);
+  await queue.init();
+  await queue.consume(jest.fn());
+  await queue.cancelConsumer();
+  pending.reject(new Error("NOGROUP was removed"));
+  await sleep(0);
+  expect(reader.xgroup).not.toHaveBeenCalled();
+  expect(logger.error).not.toHaveBeenCalled();
   await queue.dispose();
 });
 
@@ -222,6 +190,13 @@ it("does not renew a delivery while a settlement is in flight", async () => {
       "attempts",
       "settle",
     ]);
+    client.eval.mockResolvedValueOnce(0).mockResolvedValueOnce(0);
+    await queue.dispose();
+    await sleep(40);
+    expect(client.eval.mock.calls.slice(2).map((call) => call[6])).toEqual([
+      undefined,
+      undefined,
+    ]);
   } finally {
     settle.resolve(1);
     await completed.promise;
@@ -255,6 +230,7 @@ it("retries a transient heartbeat failure and stops renewing a lost claim", asyn
   client.eval
     .mockResolvedValueOnce(1)
     .mockRejectedValueOnce(new Error("heartbeat failed"))
+    .mockResolvedValueOnce(1)
     .mockImplementationOnce(async () => {
       lost.resolve();
       return 0;
@@ -278,24 +254,10 @@ it("retries a transient heartbeat failure and stops renewing a lost claim", asyn
       "attempts",
       "heartbeat",
       "heartbeat",
+      "heartbeat",
     ]);
   } finally {
     release.resolve();
     await queue.dispose();
   }
-});
-
-it("requires a Redis URL when no preset URL is available", () => {
-  const logger = new Logger({
-    printThreshold: null,
-    printStrategy: "pretty",
-    bufferLogs: false,
-  });
-  expect(() =>
-    createDurableQueue(
-      { transport: "redis-streams" },
-      deriveDurableIsolation({ namespace: "app" }),
-      logger,
-    ),
-  ).toThrow(/require a Redis URL/);
 });

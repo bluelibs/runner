@@ -5,7 +5,7 @@ import {
   durableExecutionInvariantError,
   durableQueueNotInitializedError,
 } from "../../../errors";
-import { Logger } from "../../../models/Logger";
+import { Logger, type ILogInfo } from "../../../models/Logger";
 import { check, Match } from "../../../tools/check";
 import type {
   IDurableQueue,
@@ -32,7 +32,7 @@ export interface RedisStreamsQueueConfig {
   url: string;
   /** Exclusive stream key. Defaults to `durable_executions`. */
   name?: string;
-  /** Time in milliseconds before a delivery without a heartbeat can be reclaimed. Defaults to 30000. */
+  /** Positive integer milliseconds before an idle delivery can be reclaimed. Defaults to 30000. */
   visibilityTimeoutMs?: number;
   /** Receives transport and poison-message errors. */
   logger?: Pick<Logger, "error">;
@@ -61,7 +61,12 @@ export class RedisStreamsQueue implements IDurableQueue {
   constructor(private readonly config: RedisStreamsQueueConfig) {
     check(config.url, Match.NonEmptyString);
     check(config.name, Match.Optional(Match.NonEmptyString));
-    check(config.visibilityTimeoutMs, Match.Optional(Match.PositiveInteger));
+    check(
+      config.visibilityTimeoutMs,
+      Match.Optional(
+        Match.Range({ min: 1, max: Number.MAX_SAFE_INTEGER, integer: true }),
+      ),
+    );
     this.stream = config.name ?? "durable_executions";
     this.visibilityTimeoutMs = config.visibilityTimeoutMs ?? 30_000;
     this.logger =
@@ -157,7 +162,7 @@ export class RedisStreamsQueue implements IDurableQueue {
           this.retiredConsumers.delete(id);
         }
       } catch (error) {
-        await this.report("Redis Streams consumer cleanup failed.", error);
+        await this.report("Redis Streams consumer cleanup failed.", { error });
       }
     }
   }
@@ -209,7 +214,7 @@ export class RedisStreamsQueue implements IDurableQueue {
           await this.deliver(consumer, entry, handler);
       } catch (error) {
         if (this.consumer !== consumer) return;
-        await this.report("Redis Streams delivery failed.", error);
+        await this.report("Redis Streams delivery failed.", { error });
         await sleep(readBlockMs, undefined, { ref: false });
       }
     }
@@ -231,12 +236,12 @@ export class RedisStreamsQueue implements IDurableQueue {
     let message: QueueMessage;
     try {
       message = decodeMessage(entry, attempts);
-    } catch (error) {
+    } catch {
       await this.update(delivery, "settle");
-      await this.report(
-        "Discarded invalid Redis Streams workflow message.",
-        error,
-      );
+      // Parse and validation errors can contain fragments of the message body.
+      await this.report("Discarded invalid Redis Streams workflow message.", {
+        data: { messageId: delivery.id },
+      });
       return;
     }
     const heartbeat = new AbortController();
@@ -270,7 +275,9 @@ export class RedisStreamsQueue implements IDurableQueue {
       try {
         if (!(await this.update(delivery, "heartbeat"))) return;
       } catch (error) {
-        await this.report("Redis Streams delivery heartbeat failed.", error);
+        await this.report("Redis Streams delivery heartbeat failed.", {
+          error,
+        });
       }
     }
   }
@@ -295,9 +302,9 @@ export class RedisStreamsQueue implements IDurableQueue {
     return this.client ?? durableQueueNotInitializedError.throw();
   }
 
-  private async report(message: string, error: unknown): Promise<void> {
+  private async report(message: string, details: ILogInfo): Promise<void> {
     try {
-      await this.logger.error(message, { error });
+      await this.logger.error(message, details);
     } catch {
       // Logging must not stop the consumer from reclaiming deliveries.
     }

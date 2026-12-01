@@ -36,6 +36,7 @@ describe("durable: postgresDurableResource (config-only)", () => {
       this.cfg = cfg;
     });
     const PostgresEventBus = jest.fn();
+    const RedisStreamsQueue = jest.fn();
     const RabbitMQQueue = jest.fn(function (
       this: { cfg: unknown },
       cfg: unknown,
@@ -64,6 +65,9 @@ describe("durable: postgresDurableResource (config-only)", () => {
     jest.doMock("../../../durable/queue/RabbitMQQueue", () => ({
       RabbitMQQueue,
     }));
+    jest.doMock("../../../durable/queue/RedisStreamsQueue", () => ({
+      RedisStreamsQueue,
+    }));
 
     let postgresDurableResource!: typeof import("../../../durable/resources/postgresDurableResource").postgresDurableResource;
     jest.isolateModules(() => {
@@ -80,6 +84,7 @@ describe("durable: postgresDurableResource (config-only)", () => {
       MemoryEventBus,
       PostgresEventBus,
       RabbitMQQueue,
+      RedisStreamsQueue,
     };
   }
 
@@ -122,6 +127,7 @@ describe("durable: postgresDurableResource (config-only)", () => {
           consume: true,
           quorum: true,
           prefetch: 4,
+          deadLetter: "postgres-workflow-dlq",
         },
       },
       {
@@ -148,7 +154,11 @@ describe("durable: postgresDurableResource (config-only)", () => {
     expect(deps.RedisEventBus).toHaveBeenCalledTimes(1);
     expect(deps.PostgresEventBus).not.toHaveBeenCalled();
     expect(deps.MemoryEventBus).not.toHaveBeenCalled();
-    expect(deps.RabbitMQQueue).toHaveBeenCalledTimes(1);
+    expect(deps.RabbitMQQueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        queue: expect.objectContaining({ deadLetter: "postgres-workflow-dlq" }),
+      }),
+    );
     expect(deps.createRunnerDurableRuntime).toHaveBeenCalledWith(
       expect.objectContaining({ roles: { queueConsumer: true } }),
       expect.anything(),
@@ -167,6 +177,41 @@ describe("durable: postgresDurableResource (config-only)", () => {
       resourceContext as never,
     );
     expect(deps.disposeDurableService).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires a Redis Streams worker without connecting to either backend", async () => {
+    const deps = mockRuntimeDeps();
+    const forked = deps.postgresDurableResource.fork("pg-streams");
+    await forked.init!(
+      {
+        postgres: { connectionString: "postgres://localhost/app" },
+        queue: {
+          transport: "redis-streams",
+          url: "redis://localhost:6379",
+          consume: true,
+        },
+      },
+      {
+        taskRunner: {} as never,
+        eventManager: {} as never,
+        runnerStore: {} as never,
+        logger: undefined as never,
+        serializer: {} as never,
+      },
+      { runtimeConfig: null },
+    );
+
+    expect(deps.RabbitMQQueue).not.toHaveBeenCalled();
+    expect(deps.RedisStreamsQueue).toHaveBeenCalledWith(
+      expect.objectContaining({ url: "redis://localhost:6379" }),
+    );
+    expect(deps.createRunnerDurableRuntime).toHaveBeenCalledWith(
+      expect.objectContaining({
+        queue: deps.RedisStreamsQueue.mock.instances[0],
+        roles: { queueConsumer: true },
+      }),
+      expect.anything(),
+    );
   });
 
   it("defaults to a Postgres listener and slower receipt polling", async () => {

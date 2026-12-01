@@ -1348,9 +1348,10 @@ stores executions and timers and can notify result waiters directly.
 Give API and worker replicas the same queue name and namespace. Enable
 `queue.consume` only on workers. Each consumer processes one delivery at a
 time. It renews the delivery while running and can reclaim a delivery
-abandoned by another consumer. Set `queue.visibilityTimeoutMs` to tune the
-reclaim window, which defaults to 30 seconds. The adapter removes settled
-entries from its stream, so reserve that key for Runner's consumer group.
+abandoned by another consumer. Set `queue.visibilityTimeoutMs` to a positive
+integer to tune the reclaim window, which defaults to 30 seconds. The adapter
+removes settled entries from its stream, so reserve that key for Runner's
+consumer group.
 Use startup recovery or continuous recovery to find orphaned executions
 when a broker loses dispatch messages.
 
