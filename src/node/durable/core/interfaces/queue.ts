@@ -6,6 +6,8 @@ export interface QueueMessage<T = unknown> {
   type: "execute" | "resume" | "schedule";
   payload: T;
   attempts: number;
+  /** True when the broker recovered an unacknowledged delivery from its previous owner. */
+  reclaimed?: true;
   maxAttempts: number;
   createdAt: Date;
 }

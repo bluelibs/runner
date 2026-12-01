@@ -118,9 +118,27 @@ export class SqlStoreRuntime {
     });
   }
 
+  /** Uses one auto-committed query unless an active execution lease requires a tx check. */
+  async withSingleWrite<T>(
+    operation: (exec: SqlExecutor) => Promise<T>,
+  ): Promise<T> {
+    if (this.ownership.getStore()) {
+      return this.withWriteTx(operation);
+    }
+    await this.ensureReady();
+    return operation(this.backend);
+  }
+
   async withRawTx<T>(operation: (tx: SqlExecutor) => Promise<T>): Promise<T> {
     await this.ensureReady();
     return this.backend.transaction(operation);
+  }
+
+  async withRawSingle<T>(
+    operation: (exec: SqlExecutor) => Promise<T>,
+  ): Promise<T> {
+    await this.ensureReady();
+    return operation(this.backend);
   }
 
   stringify(value: unknown): string {

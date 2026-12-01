@@ -1,20 +1,9 @@
 import { TimerStatus, type Timer } from "../../core/types";
-import { cloneTimer, compareTimersByReadyOrder } from "./shared";
+import { cloneTimer } from "./shared";
 import type { MemoryStoreRuntime } from "./runtime";
 
 function getTimerClaimKey(timerId: string): string {
   return `timer:claim:${timerId}`;
-}
-
-function listReadyPendingTimers(
-  runtime: MemoryStoreRuntime,
-  now: Date,
-): Timer[] {
-  return Array.from(runtime.timers.values())
-    .filter(
-      (timer) => timer.status === TimerStatus.Pending && timer.fireAt <= now,
-    )
-    .sort(compareTimersByReadyOrder);
 }
 
 export async function createTimer(
@@ -30,7 +19,43 @@ export async function getReadyTimers(
   runtime: MemoryStoreRuntime,
   now: Date,
 ): Promise<Timer[]> {
-  return listReadyPendingTimers(runtime, now).map(cloneTimer);
+  const ready: Timer[] = [];
+  runtime.timers.forEachReadyUpTo(now, (timer) => {
+    ready.push(cloneTimer(timer));
+  });
+  return ready;
+}
+
+export function claimReadyTimers(
+  runtime: MemoryStoreRuntime,
+  now: Date,
+  limit: number,
+  workerId: string,
+  ttlMs: number,
+): Timer[] {
+  runtime.assertOwnership();
+  const claimNow = Date.now();
+  runtime.pruneExpiredLocks(claimNow);
+  const claimed: Timer[] = [];
+
+  runtime.timers.forEachReadyUpTo(now, (timer) => {
+    const claimKey = getTimerClaimKey(timer.id);
+    const existing = runtime.locks.get(claimKey);
+    if (existing && existing.expires > claimNow) {
+      return;
+    }
+
+    runtime.locks.set(claimKey, {
+      id: workerId,
+      expires: claimNow + ttlMs,
+    });
+    claimed.push(cloneTimer(timer));
+    if (claimed.length >= limit) {
+      return false;
+    }
+  });
+
+  return claimed;
 }
 
 export async function markTimerFired(

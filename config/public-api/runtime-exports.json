@@ -109,6 +109,7 @@
       "RedisCache",
       "RedisEventBus",
       "RedisStore",
+      "RedisStreamsQueue",
       "SqliteStore",
       "StepBuilder",
       "computeRpcLaneAllowList",

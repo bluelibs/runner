@@ -1,5 +1,8 @@
 import type { IDurableQueue, QueueMessage } from "./interfaces/queue";
-import type { IDurableExecutionProcessor } from "./interfaces/service";
+import type {
+  ExecutionDispatchResult,
+  IDurableExecutionProcessor,
+} from "./interfaces/service";
 import { Logger } from "../../../models/Logger";
 import { durableExecutionInvariantError } from "../../../errors";
 
@@ -81,9 +84,12 @@ export class DurableWorker {
   }
 
   private async processMessage(message: QueueMessage): Promise<void> {
+    let outcome: ExecutionDispatchResult;
     try {
-      await this.handleMessage(message);
-      await this.queue.ack(message.id);
+      outcome = await this.handleMessage(message);
+      if (outcome !== "lease-unavailable") {
+        await this.queue.ack(message.id);
+      }
     } catch (error) {
       let shouldRequeue = message.attempts < message.maxAttempts;
 
@@ -123,6 +129,12 @@ export class DurableWorker {
         // Logging must not affect message acknowledgement flow.
       }
       await this.queue.nack(message.id, shouldRequeue);
+      return;
+    }
+
+    if (outcome === "lease-unavailable") {
+      // The attempt did not run. Keep the delivery available even at the failure limit.
+      await this.queue.nack(message.id, true);
     }
   }
 
@@ -153,7 +165,9 @@ export class DurableWorker {
     }
   }
 
-  private async handleMessage(message: QueueMessage): Promise<void> {
+  private async handleMessage(
+    message: QueueMessage,
+  ): Promise<ExecutionDispatchResult> {
     if (
       message.type !== "execute" &&
       message.type !== "resume" &&
@@ -165,7 +179,9 @@ export class DurableWorker {
     }
 
     const executionId = this.requireExecutionId(message);
-    await this.service.processExecution(executionId);
+    return this.service.processExecution(executionId, {
+      waitForLease: message.reclaimed === true,
+    });
   }
 
   private extractExecutionId(payload: unknown): string | null {

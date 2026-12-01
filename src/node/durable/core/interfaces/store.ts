@@ -215,6 +215,17 @@ export interface IDurableStore {
   ): Promise<StepResult | null>;
   saveStepResult(result: StepResult): Promise<void>;
   /**
+   * Atomically completes a sleeping step if its checkpoint still points at
+   * `timerId`, clearing matching `execution.current` and returning the execution
+   * metadata for optional audit logging.
+   */
+  commitSleepTimer?(params: {
+    executionId: string;
+    stepId: string;
+    timerId: string;
+    completedAt: Date;
+  }): Promise<{ completed: boolean; execution: Execution | null }>;
+  /**
    * Signal journaling is part of the core durable contract because live
    * delivery and `waitForSignal()` both rely on it.
    */

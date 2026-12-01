@@ -9,6 +9,7 @@ import type {
   DurableSignalRecord,
   DurableSignalState,
   DurableSignalWaiter,
+  Execution,
   Schedule,
   StepResult,
   Timer,
@@ -239,6 +240,15 @@ export class SqlDurableStore
     workerId: string,
   ): Promise<boolean> {
     return timerOps.finalizeClaimedTimer(this.runtime, timerId, workerId);
+  }
+
+  async commitSleepTimer(params: {
+    executionId: string;
+    stepId: string;
+    timerId: string;
+    completedAt: Date;
+  }): Promise<{ completed: boolean; execution: Execution | null }> {
+    return timerOps.commitSleepTimer(this.runtime, params);
   }
 
   async createSchedule(schedule: Schedule): Promise<void> {

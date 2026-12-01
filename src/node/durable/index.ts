@@ -51,6 +51,15 @@ export type {
 
 export { MemoryQueue } from "./queue/MemoryQueue";
 export { RabbitMQQueue } from "./queue/RabbitMQQueue";
+export { RedisStreamsQueue } from "./queue/RedisStreamsQueue";
+export type { RedisStreamsQueueConfig } from "./queue/RedisStreamsQueue";
+export type {
+  PostgresWorkflowQueueConfig,
+  RabbitMQWorkflowQueueConfig,
+  RedisStreamsWorkflowQueueConfig,
+  RedisWorkflowQueueConfig,
+  WorkflowQueueOptions,
+} from "./resources/createDurableQueue";
 
 export { MemoryEventBus } from "./bus/MemoryEventBus";
 export { NoopEventBus } from "./bus/NoopEventBus";

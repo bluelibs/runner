@@ -4,6 +4,8 @@ import type { IEventBus } from "../interfaces/bus";
 import type {
   DurableStartAndWaitResult,
   DurableServiceConfig,
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
   ExecuteOptions,
   ITaskExecutor,
   RestartExecutionOptions,
@@ -41,6 +43,7 @@ import {
 import { restartExecution as restartExecutionFlow } from "./ExecutionManager.restart";
 import { applyToContinuationTip } from "./ExecutionManager.chainTip";
 import { assertExecutionTuningConfig } from "./ExecutionManager.config";
+import { assertFiniteDurationMs, assertWaitPollIntervalMs } from "../utils";
 
 type AnyTask = ITask<any, Promise<any>, any, any, any, any>;
 
@@ -218,11 +221,15 @@ export class ExecutionManager {
     input?: unknown,
     options?: StartAndWaitOptions,
   ): Promise<DurableStartAndWaitResult<unknown>> {
-    const executionId = await this.start(taskRef, input, options);
-    const data = await this.waitManager.waitForResult(executionId, {
+    const waitOptions = {
       timeout: options?.waitTimeout,
       waitPollIntervalMs: options?.waitPollIntervalMs,
-    });
+    };
+    // Validate before starting a workflow whose execution ID the caller cannot receive.
+    assertFiniteDurationMs("wait timeout", waitOptions.timeout);
+    assertWaitPollIntervalMs(waitOptions.waitPollIntervalMs);
+    const executionId = await this.start(taskRef, input, options);
+    const data = await this.waitManager.waitForResult(executionId, waitOptions);
     return { durable: { executionId }, data };
   }
 
@@ -257,8 +264,16 @@ export class ExecutionManager {
     );
   }
 
-  async processExecution(executionId: string): Promise<void> {
-    await this.attemptRunner.processExecution(executionId);
+  async processExecution(executionId: string): Promise<void>;
+  async processExecution(
+    executionId: string,
+    options: ExecutionDispatchOptions | undefined,
+  ): Promise<ExecutionDispatchResult>;
+  async processExecution(
+    executionId: string,
+    options?: ExecutionDispatchOptions,
+  ): Promise<ExecutionDispatchResult> {
+    return this.attemptRunner.processExecution(executionId, options);
   }
 
   async kickoffExecution(executionId: string): Promise<void> {

@@ -25,6 +25,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Preserve sequential memory processing and scheduling after enqueue/ack/nack.
 - The in-memory queue releases consumed slots and compacts its pending buffer as it drains.
 - RabbitMQ tracks each raw broker delivery with its originating channel in a per-transport async scope. Settle inside the handler; outside it, an id must identify at most one pending delivery or settlement fails as ambiguous. Invalidation prevents stale handlers from settling newer deliveries.
+- Preserve RabbitMQ redelivery metadata for durable workers, which may have to wait for a previous execution lease before settling a redelivered message.
 - Invalid payloads or missing ids are nacked without requeue; throwing handlers also settle without requeue.
 - Successful handlers own ack/nack through the adapter; do not acknowledge before durable work commits.
 - Publishing waits for confirms when enabled and supported; keep persistent-message defaults. A false send result pauses all further sends until drain. Disconnect/disposal invalidates drain waits.

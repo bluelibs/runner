@@ -182,6 +182,13 @@ function completed(
       const operator = new RedisStore({ redis: redisUrl, prefix });
       const now = new Date();
       const evaluate = redis.eval.bind(redis);
+      const evaluateSha = redis.evalsha?.bind(redis);
+      let injected = false;
+      const injectOperatorRace = async (): Promise<void> => {
+        if (injected) return;
+        injected = true;
+        await operator.forceFail("one", { message: "operator action" });
+      };
       try {
         await store.saveExecution(completed("one", now));
         await store.saveStepResult({
@@ -191,9 +198,17 @@ function completed(
           completedAt: now,
         });
         jest.spyOn(redis, "eval").mockImplementationOnce(async (...args) => {
-          await operator.forceFail("one", { message: "operator action" });
+          await injectOperatorRace();
           return evaluate(...args);
         });
+        if (redis.evalsha && evaluateSha) {
+          jest
+            .spyOn(redis, "evalsha")
+            .mockImplementationOnce(async (...args) => {
+              await injectOperatorRace();
+              return evaluateSha(...args);
+            });
+        }
         expect(await store.collectCompletedHistory(now, 1)).toBe(0);
         expect(await store.getExecution("one")).toMatchObject({
           status: "failed",

@@ -31,6 +31,11 @@ export interface RedisClient {
     numberOfKeys: number,
     ...args: unknown[]
   ): Promise<unknown>;
+  evalsha?(
+    sha: string,
+    numberOfKeys: number,
+    ...args: unknown[]
+  ): Promise<unknown>;
   quit(...args: unknown[]): Promise<unknown>;
 }
 

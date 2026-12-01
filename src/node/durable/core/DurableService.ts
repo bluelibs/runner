@@ -16,6 +16,8 @@ import type {
   DurableServiceConfig,
   EnsureScheduleOptions,
   ExecuteOptions,
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
   IDurableService,
   RecoverReportType,
   RestartExecutionOptions,
@@ -27,7 +29,7 @@ import type {
 import type { Schedule } from "./types";
 import type { IEventDefinition } from "../../../types/event";
 import type { ITask } from "../../../types/task";
-import { createExecutionId } from "./utils";
+import { assertWaitPollIntervalMs, createExecutionId } from "./utils";
 import { HistoryCollector } from "./HistoryCollector";
 import { ClusterRecovery } from "./managers/ClusterRecovery";
 import { resolveTimerConfig } from "./timerConfig";
@@ -89,6 +91,7 @@ export class DurableService implements IDurableService {
   private readonly workerId: string;
 
   constructor(private readonly config: DurableServiceConfig) {
+    assertWaitPollIntervalMs(config.wait?.defaultPollIntervalMs);
     const baseLogger =
       config.logger ??
       new Logger({
@@ -136,9 +139,11 @@ export class DurableService implements IDurableService {
     );
 
     // Initialize wait manager
-    this.waitManager = new WaitManager(config.store, config.eventBus, {
-      defaultPollIntervalMs: 500,
-    });
+    this.waitManager = new WaitManager(
+      config.store,
+      config.eventBus,
+      config.wait,
+    );
 
     // Initialize schedule manager
     this.scheduleManager = new ScheduleManager(config.store, this.taskRegistry);
@@ -567,8 +572,18 @@ export class DurableService implements IDurableService {
     await this.executionManager.recoverExecution(executionId);
   }
 
-  async processExecution(executionId: string): Promise<void> {
-    return this.executionManager.processExecution(executionId);
+  /** @internal Runs the attempt dispatched by a durable worker. */
+  async processExecution(executionId: string): Promise<void>;
+  /** @internal Runs a queue delivery with lease-loss reporting. */
+  async processExecution(
+    executionId: string,
+    options: ExecutionDispatchOptions | undefined,
+  ): Promise<ExecutionDispatchResult>;
+  async processExecution(
+    executionId: string,
+    options?: ExecutionDispatchOptions,
+  ): Promise<ExecutionDispatchResult> {
+    return this.executionManager.processExecution(executionId, options);
   }
 
   async failExecutionDeliveryExhausted(

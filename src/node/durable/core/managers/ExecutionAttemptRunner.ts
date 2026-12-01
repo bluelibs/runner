@@ -4,6 +4,8 @@ import type { IDurableStore } from "../interfaces/store";
 import type { IEventBus } from "../interfaces/bus";
 import type {
   DurableServiceConfig,
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
   ITaskExecutor,
 } from "../interfaces/service";
 import type { ITask } from "../../../../types/task";
@@ -95,7 +97,10 @@ export class ExecutionAttemptRunner {
     return this.executionStores.getStore() ?? this.deps.store;
   }
 
-  async processExecution(executionId: string): Promise<void> {
+  async processExecution(
+    executionId: string,
+    options?: ExecutionDispatchOptions,
+  ): Promise<ExecutionDispatchResult> {
     const snapshot = await this.deps.store.getExecution(executionId);
     if (!snapshot) return;
     if (isExecutionTerminal(snapshot.status)) return;
@@ -105,15 +110,19 @@ export class ExecutionAttemptRunner {
 
     const lockResource = `execution:${executionId}`;
     const lockTtlMs = 30_000;
+    const retryDelayMs = 1_000;
     const acquiredLock = await acquireStoreLock({
       store: this.deps.store,
       resource: lockResource,
       ttlMs: lockTtlMs,
+      // The broker can redeliver before a crashed process's last store lease expires.
+      maxAttempts: options?.waitForLease ? lockTtlMs / retryDelayMs + 1 : 1,
+      retryDelayMs,
       sleep: sleepMs,
     });
 
     if (acquiredLock === null) {
-      return;
+      return options?.waitForLease ? "lease-unavailable" : undefined;
     }
 
     const lockState = createExecutionLockState();
@@ -163,6 +172,7 @@ export class ExecutionAttemptRunner {
         this.deps.cancellation.getShutdownInterruptionReason(),
       kickoffExecution: this.deps.persistence.kickoffExecution,
     });
+    if (lockState.lost && options) return "lease-unavailable";
   }
 
   /**

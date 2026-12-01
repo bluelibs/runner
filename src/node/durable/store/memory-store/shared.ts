@@ -169,7 +169,10 @@ export const cloneAuditEntry = (
   ...entry,
 });
 
-export const cloneTimer = (timer: Timer): Timer => ({ ...timer });
+export const cloneTimer = (timer: Timer): Timer => ({
+  ...timer,
+  fireAt: new Date(timer.fireAt.getTime()),
+});
 
 export const cloneSchedule = (schedule: Schedule): Schedule => ({
   ...schedule,
@@ -180,18 +183,6 @@ export const cloneWorkflowState = (record: WorkflowState): WorkflowState => ({
   state: cloneDurableValue(record.state),
   updatedAt: record.updatedAt,
 });
-
-export const compareTimersByReadyOrder = (
-  left: Timer,
-  right: Timer,
-): number => {
-  const fireAtDiff = left.fireAt.getTime() - right.fireAt.getTime();
-  if (fireAtDiff !== 0) {
-    return fireAtDiff;
-  }
-
-  return left.id.localeCompare(right.id);
-};
 
 export function getSignalIdFromStepResult(result: StepResult): string {
   const state = result.result;

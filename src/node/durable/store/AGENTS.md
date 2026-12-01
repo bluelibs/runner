@@ -16,16 +16,16 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `SqliteStore.ts` & `PostgresStore.ts`: public SQL facades extending `sql/SqlDurableStore.ts` + `sql/SqlDurableStoreBase.ts` over dialect adapters `sql/sqliteBackend.ts` (`node:sqlite`, WAL, serialized `BEGIN IMMEDIATE`) and `sql/postgresBackend.ts` (`pg` pool / `PgPoolLike`, `FOR UPDATE` & `FOR UPDATE SKIP LOCKED`, placeholder rewriting). All SQL tables are namespace-scoped and omit foreign keys on `parent_execution_id` so orphaned child tests remain portable.
 - History, commands, and checkpoint modules: monotonic operation metadata, FIFO receipt queues, atomic staged state/result commits, and snapshot-conditional branch creation. Memory history indexes exact step IDs while snapshots retain entry arrays. Repeated history phases skip mutation/persistence. Preserve optional child workflow versions across history reads and branch copies. History/state payloads retain the configured serializer; command receipts survive detail collection.
 - `RedisStore.commandTimer.ts` and memory command operations coordinate the FIFO with one shared wakeup and all timer indexes. Admission creates it atomically; final completion removes it. Rescheduling reconciles queue membership without deleting timer claims, so an older delivery cannot erase a new admission.
-- `RedisStore.runtime.ts`: keys, serialization, shared Redis transport, and client ownership.
+- `RedisStore.runtime.ts` and `RedisStore.ownership.ts`: keys, serialization, shared Redis transport, `EVALSHA` script caching, and client ownership.
 - Execution state/views/index modules: writes, idempotency, metadata queries, pagination, and backfill.
 - Signal state/waiter modules: journal, FIFO backlog, waiter ordering, and committed delivery.
 - Execution waiter modules: dependent workflow completion, including continuation-following waits.
 - Continuation/workflow-state modules: successor creation and execution-owned typed state.
-- Timer/scheduling modules: bounded claim polling and recurring schedule state.
+- Timer/scheduling modules: bounded claim polling (`MGET` claim pre-check in Redis, single-statement auto-commit SQL ops when unowned), atomic `commitSleepTimer`, and recurring schedule state.
 - `memory-store/runtime.ts`, `shared.ts`, and `snapshot.ts`: maps, cloning, durable mutation hooks, and restoration.
 - `memory-store/IndexedExecutions.ts` and `OrderedKeys.ts`: write-through query indexes.
 - `ownership.ts` scopes store calls without bypassing subclass hooks; backend runtimes own separate async-local ownership. `RedisStore.ownership.ts` checks the lease inside each mutation script; memory checks synchronously inside mutation permits.
-- `memory-store/IndexedTimers.ts` and `RedisStore.recovery.ts` index pending timers per execution. Redis legacy timers use paged HSCAN backfill; cleanup compares observed payloads so recreated timers keep membership.
+- `memory-store/IndexedTimers.ts` indexes pending timers both per execution and by `fireAt` via `OrderedKeys` for bounded ready-timer claims; `RedisStore.recovery.ts` indexes pending timers per execution (legacy timers use paged HSCAN backfill, and cleanup compares observed payloads so recreated timers keep membership).
 
 ## Persistence Contracts
 

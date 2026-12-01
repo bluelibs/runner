@@ -55,10 +55,10 @@ export async function acquireLock(
   ttlMs: number,
 ): Promise<string | null> {
   const lockId = randomUUID();
-  return runtime.withRawTx(async (tx) => {
+  return runtime.withRawSingle(async (exec) => {
     const acquired = await acquireOrRenewClaimInTx(
       runtime,
-      tx,
+      exec,
       resource,
       lockId,
       ttlMs,
@@ -74,8 +74,8 @@ export async function renewLock(
   lockId: string,
   ttlMs: number,
 ): Promise<boolean> {
-  return runtime.withRawTx((tx) =>
-    acquireOrRenewClaimInTx(runtime, tx, resource, lockId, ttlMs, true),
+  return runtime.withRawSingle((exec) =>
+    acquireOrRenewClaimInTx(runtime, exec, resource, lockId, ttlMs, true),
   );
 }
 
@@ -84,8 +84,8 @@ export async function releaseLock(
   resource: string,
   lockId: string,
 ): Promise<void> {
-  await runtime.withRawTx(async (tx) => {
-    await tx.run(
+  await runtime.withRawSingle(async (exec) => {
+    await exec.run(
       `DELETE FROM runner_durable_locks
        WHERE namespace = ? AND resource = ? AND lock_id = ?`,
       [runtime.namespace, resource, lockId],

@@ -73,4 +73,26 @@ export class OrderedKeys {
     }
     return result;
   }
+
+  /** Iterates keys <= `maxKey` in lexical order; stops early when `visit` returns `false`. */
+  forEachUpTo(maxKey: string, visit: (key: string) => boolean | void): void {
+    for (const block of this.blocks) {
+      if (block[0] > maxKey) {
+        return;
+      }
+      for (const key of block) {
+        if (key > maxKey) {
+          return;
+        }
+        if (visit(key) === false) {
+          return;
+        }
+      }
+    }
+  }
+
+  clear(): void {
+    this.blocks.length = 0;
+    this.maxima.length = 0;
+  }
 }

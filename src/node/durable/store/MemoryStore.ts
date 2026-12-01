@@ -590,6 +590,16 @@ export class MemoryStore implements IDurableStore {
       return [];
     }
 
+    if (this.claimTimer === MemoryStore.prototype.claimTimer) {
+      return timerOps.claimReadyTimers(
+        this.runtime,
+        now,
+        limit,
+        workerId,
+        ttlMs,
+      );
+    }
+
     const claimedTimers: Timer[] = [];
     for (const timer of await timerOps.getReadyTimers(this.runtime, now)) {
       if (claimedTimers.length >= limit) {
@@ -611,7 +621,7 @@ export class MemoryStore implements IDurableStore {
         continue;
       }
 
-      claimedTimers.push({ ...current });
+      claimedTimers.push(cloneTimer(current));
     }
 
     return claimedTimers;

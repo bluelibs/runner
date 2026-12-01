@@ -1,4 +1,5 @@
 import {
+  ExecutionStatus,
   ScheduleStatus,
   ScheduleType,
   TimerStatus,
@@ -6,6 +7,7 @@ import {
 } from "../../../durable/core/types";
 import {
   contractT0,
+  makeSqlExecution,
   type SqlContractFactory,
 } from "./sqlStoreContract.exec.helpers";
 import { registerSqlCommandsLocksContractTests } from "./sqlStoreContract.commandsLocks.helpers";
@@ -134,6 +136,92 @@ export function registerSqlTimersAndCommandsContractTests(
         expect(await store.listSchedules()).toHaveLength(1);
         expect(await store.listActiveSchedules()).toHaveLength(1);
         await store.deleteSchedule("sc1");
+      } finally {
+        await store.dispose!();
+      }
+    });
+
+    it("atomically commits sleep timers and clears matching sleeping current", async () => {
+      const store = await factory.createStore({ namespace: "commit-sleep" });
+      try {
+        await expect(
+          store.commitSleepTimer!({
+            executionId: "missing-step-exec",
+            stepId: "__sleep:0",
+            timerId: "t-missing",
+            completedAt: contractT0,
+          }),
+        ).resolves.toEqual({ completed: false, execution: null });
+
+        await store.saveExecution(
+          makeSqlExecution("ex-sleep", {
+            status: ExecutionStatus.Sleeping,
+            current: {
+              kind: "sleep",
+              stepId: "__sleep:0",
+              startedAt: contractT0,
+              waitingFor: {
+                type: "sleep",
+                params: { fireAtMs: 1_000, timerId: "sleep:ex:0" },
+              },
+            },
+          }),
+        );
+        await store.saveStepResult({
+          executionId: "ex-sleep",
+          stepId: "__sleep:0",
+          result: {
+            state: "sleeping",
+            timerId: "sleep:ex:0",
+            fireAtMs: 1_000,
+          },
+          completedAt: contractT0,
+        });
+
+        await expect(
+          store.commitSleepTimer!({
+            executionId: "ex-sleep",
+            stepId: "__sleep:0",
+            timerId: "wrong-timer",
+            completedAt: contractT0,
+          }),
+        ).resolves.toEqual({ completed: false, execution: null });
+
+        const committed = await store.commitSleepTimer!({
+          executionId: "ex-sleep",
+          stepId: "__sleep:0",
+          timerId: "sleep:ex:0",
+          completedAt: new Date(contractT0.getTime() + 500),
+        });
+        expect(committed.completed).toBe(true);
+        expect(committed.execution?.current).toBeUndefined();
+        expect((await store.getExecution("ex-sleep"))?.current).toBeUndefined();
+        expect(
+          (await store.getExecutionState?.("ex-sleep"))?.current,
+        ).toBeUndefined();
+        expect(
+          (await store.getStepResult("ex-sleep", "__sleep:0"))?.result,
+        ).toEqual({ state: "completed" });
+
+        // Missing or non-sleeping execution still commits the step cleanly.
+        await store.saveStepResult({
+          executionId: "ex-missing",
+          stepId: "__sleep:1",
+          result: {
+            state: "sleeping",
+            timerId: "sleep:ex:1",
+            fireAtMs: 1_000,
+          },
+          completedAt: contractT0,
+        });
+        await expect(
+          store.commitSleepTimer!({
+            executionId: "ex-missing",
+            stepId: "__sleep:1",
+            timerId: "sleep:ex:1",
+            completedAt: contractT0,
+          }),
+        ).resolves.toEqual({ completed: true, execution: null });
       } finally {
         await store.dispose!();
       }

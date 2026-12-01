@@ -539,6 +539,15 @@ export class RedisStore implements IDurableStore {
     return await timerOps.finalizeClaimedTimer(this.runtime, timerId, workerId);
   }
 
+  async commitSleepTimer(params: {
+    executionId: string;
+    stepId: string;
+    timerId: string;
+    completedAt: Date;
+  }): Promise<{ completed: boolean; execution: Execution | null }> {
+    return await timerOps.commitSleepTimer(this.runtime, params);
+  }
+
   async createSchedule(schedule: Schedule): Promise<void> {
     await schedulingOps.createSchedule(this.runtime, schedule);
   }

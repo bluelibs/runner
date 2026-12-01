@@ -1,6 +1,5 @@
 import { r, resources } from "../../../index";
 import { RedisEventBus } from "../bus/RedisEventBus";
-import { RabbitMQQueue } from "../queue/RabbitMQQueue";
 import { RedisStore } from "../store/RedisStore";
 import type { RunnerDurableRuntimeConfig } from "../core/createRunnerDurableRuntime";
 import { createRunnerDurableRuntime } from "../core/createRunnerDurableRuntime";
@@ -11,6 +10,10 @@ import { Logger } from "../../../models/Logger";
 import type { IResource } from "../../../defs";
 import type { Serializer } from "../../../serializer";
 import { durableRuntimeTag } from "../tags/durableRuntime.tag";
+import {
+  createDurableQueue,
+  type RedisWorkflowQueueConfig,
+} from "./createDurableQueue";
 
 type DurableSerializerResource = IResource<
   any,
@@ -41,16 +44,8 @@ export type RedisDurableResourceConfig = Omit<
    * Defaults to `resources.serializer`.
    */
   serializer?: DurableSerializerResource;
-  queue?: {
-    enabled?: boolean;
-    url: string;
-    consume?: boolean;
-    name?: string;
-    deadLetter?: string;
-    quorum?: boolean;
-    messageTtl?: number;
-    prefetch?: number;
-  };
+  /** Optional RabbitMQ or Redis Streams transport for workflow dispatch. */
+  queue?: RedisWorkflowQueueConfig;
 };
 
 export interface RedisDurableResourceContext {
@@ -91,22 +86,14 @@ export const redisDurableResource = r
       storePrefix: config.store?.prefix,
       busPrefix: config.eventBus?.prefix,
       queueName: config.queue?.name,
-      deadLetterQueueName: config.queue?.deadLetter,
     });
 
-    const queue =
-      config.queue && config.queue.enabled !== false
-        ? new RabbitMQQueue({
-            url: config.queue.url,
-            prefetch: config.queue.prefetch,
-            queue: {
-              name: isolation.queueName,
-              quorum: config.queue.quorum,
-              deadLetter: isolation.deadLetterQueueName,
-              messageTtl: config.queue.messageTtl,
-            },
-          })
-        : undefined;
+    const queue = createDurableQueue(
+      config.queue,
+      isolation,
+      durableLogger,
+      config.redis.url,
+    );
 
     const runtimeConfig: RunnerDurableRuntimeConfig = {
       ...runtimeConfigInput,

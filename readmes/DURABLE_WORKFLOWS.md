@@ -1323,6 +1323,38 @@ const durableRegistration = durable.with({
 
 Resource IDs derive key prefixes. Use different `.fork("id")` values to run multiple durable apps on the same Redis/RabbitMQ.
 
+### Redis Streams Queue
+
+Both `redisWorkflow` and `postgresWorkflow` support Redis Streams for work
+dispatch. Redis Streams delivery requires Redis 6.2 or later. Existing queue
+configurations continue to select RabbitMQ by default.
+
+```ts
+const durable = resources.redisWorkflow.fork("app-durable");
+
+const durableRegistration = durable.with({
+  redis: { url: process.env.REDIS_URL! },
+  queue: { transport: "redis-streams", consume: true },
+  timers: { enabled: true },
+  recovery: { onStartup: true },
+});
+```
+
+The Redis preset defaults the queue connection to the store's Redis URL.
+For `postgresWorkflow`, provide the Redis URL under
+`queue: { transport: "redis-streams", url, consume: true }`. PostgreSQL still
+stores executions and timers and can notify result waiters directly.
+
+Give API and worker replicas the same queue name and namespace. Enable
+`queue.consume` only on workers. Each consumer processes one delivery at a
+time. It renews the delivery while running and can reclaim a delivery
+abandoned by another consumer. Set `queue.visibilityTimeoutMs` to a positive
+integer to tune the reclaim window, which defaults to 30 seconds. The adapter
+removes settled entries from its stream, so reserve that key for Runner's
+consumer group.
+Use startup recovery or continuous recovery to find orphaned executions
+when a broker loses dispatch messages.
+
 ### SQLite Backend (Single-Process)
 
 `resources.sqliteWorkflow` (`SqliteStore`) persists durable state in Node >= 22 using built-in `node:sqlite` (`WAL` mode + serialized immediate write transactions) with zero external packages:
@@ -1339,18 +1371,32 @@ const durableRegistration = durable.with({
 
 ### PostgreSQL Backend (Multi-Worker)
 
-`resources.postgresWorkflow` (`PostgresStore`) persists durable state in PostgreSQL (requires optional `pg` or a structural `PgPoolLike` adapter) using row-level `FOR UPDATE` locking and `FOR UPDATE SKIP LOCKED` timer claiming. Omit `redis` for single-node polling or pass `redis` + `queue` for distributed event notifications and worker queues:
+`resources.postgresWorkflow` persists state in PostgreSQL and coordinates workers with row locks and `FOR UPDATE SKIP LOCKED` timer claims. The resource uses native `LISTEN` / `NOTIFY` to wake result and command waiters across replicas when configured with a connection string or pool options:
 
 ```ts
 const durable = resources.postgresWorkflow.fork("app-postgres");
 
 const durableRegistration = durable.with({
   postgres: { connectionString: process.env.DATABASE_URL! },
-  redis: { url: process.env.REDIS_URL! }, // Optional: falls back to MemoryEventBus
   timers: { enabled: true, pollIntervalMs: 1000, concurrency: 10 },
   recovery: { onStartup: true },
 });
 ```
+
+Each resource uses one dedicated listener connection in addition to its store pool.
+Replicas sharing a store namespace also share its notification channel.
+Give the listener a direct connection or a session-pooled endpoint. If the store uses
+a caller-provided `PgPoolLike`, pass `postgres.connectionString` or `postgres.poolConfig`
+alongside it to configure the listener separately. A pool-only configuration uses
+local notifications and store polling. Set `eventBus: { postgres: false }` to opt
+out, or set `redis: { url }` to select Redis Pub/Sub. Configure `queue` independently
+to hand execution off to RabbitMQ or Redis Streams workers.
+
+Waiters re-read the store when notified and fall back to polling every
+5 seconds with native notifications, or every 500 ms with the other bus options.
+Tune both result and command polling with `wait.defaultPollIntervalMs`.
+Override the interval for an individual result wait with `waitPollIntervalMs`.
+Timer processing uses its own `timers.pollIntervalMs` setting.
 
 ---
 

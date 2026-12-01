@@ -12,11 +12,17 @@ on:
       - "src/globals/middleware/**"
       - "src/globals/resilience/**"
       - "src/node/durable/optionalDeps/**"
+      - "src/node/durable/bus/**"
+      - "src/node/durable/queue/**"
+      - "src/node/durable/resources/**"
       - "src/node/durable/store/**"
       - "src/node/event-lanes/**"
       - "src/node/queue/rabbitmq/**"
       - "src/node/resilience/**"
       - "src/node/__tests__/durable/store/**"
+      - "src/node/__tests__/durable/bus/**"
+      - "src/node/__tests__/durable/queue/**"
+      - "src/node/__tests__/durable/resources/redisStreamsWorkflow.real.integration.test.ts"
       - "src/node/__tests__/event-lanes/**"
       - "src/node/__tests__/resilience/**"
   schedule:
@@ -99,6 +105,8 @@ jobs:
           src/node/__tests__/durable/store/RedisStore.ownership.real.integration.test.ts
           src/node/__tests__/durable/store/RedisStore.retention.real.integration.test.ts
           src/node/__tests__/durable/store/PostgresStore.real.integration.test.ts
+          src/node/__tests__/durable/queue/RedisStreamsQueue.real.integration.test.ts
+          src/node/__tests__/durable/resources/redisStreamsWorkflow.real.integration.test.ts
           src/node/__tests__/event-lanes/RabbitMQEventLaneQueue.real.integration.test.ts
           src/node/__tests__/event-lanes/RabbitMQEventLaneQueue.delivery.real.integration.test.ts
 

@@ -154,8 +154,8 @@ export async function saveStepResult(
   runtime: SqlStoreRuntime,
   result: StepResult,
 ): Promise<void> {
-  await runtime.withWriteTx(async (tx) => {
-    await saveStepResultInTx(runtime, tx, result);
+  await runtime.withSingleWrite(async (exec) => {
+    await saveStepResultInTx(runtime, exec, result);
   });
 }
 

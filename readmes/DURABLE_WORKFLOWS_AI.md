@@ -650,6 +650,13 @@ fails fast at startup if that contract is missing.
 
 **Rule**: RabbitMQ makes it fast; Redis makes it correct.
 
+### Redis Streams Dispatch
+
+- Select `queue: { transport: "redis-streams", consume: true }` with `redisWorkflow`. The store Redis URL is used unless the queue has its own `url`.
+- With `postgresWorkflow`, also set `queue.url` to the Redis endpoint. PostgreSQL still owns workflow state, timers, and its native result notifications.
+- Redis 6.2+ is required. Each worker consumes one delivery at a time and renews active delivery claims. Abandoned entries are reclaimed after `queue.visibilityTimeoutMs`, a positive integer in milliseconds (default 30000). Use an exclusive stream key for each durable namespace.
+- Omit `consume` on submit-only replicas. Existing queue configs default to RabbitMQ.
+
 ## SQL Backends (`sqliteWorkflow` & `postgresWorkflow`)
 
 - **SQLite (single-process, Node >= 22 built-in `node:sqlite`)**:
@@ -665,12 +672,13 @@ const reg = durable.with({ persist: { filename: "./.runner/durable.sqlite" } });
 const durable = resources.postgresWorkflow.fork("app-postgres");
 const reg = durable.with({
   postgres: { connectionString: process.env.DATABASE_URL! },
-  redis: { url: process.env.REDIS_URL! }, // Optional: defaults to MemoryEventBus
   timers: { enabled: true },
   recovery: { onStartup: true },
 });
 ```
 
+- Native PostgreSQL `LISTEN` / `NOTIFY` wakes result and command waiters across replicas. It uses one dedicated session per resource and a 5-second store fallback (`wait.defaultPollIntervalMs`).
+- Provide a direct or session-pooled connection string or pool options for the listener. Passing only a structural pool uses local notifications and polling. Set `eventBus: { postgres: false }` for local notifications or `redis: { url }` for Redis Pub/Sub. Add `queue` independently for RabbitMQ execution dispatch.
 - Direct store classes `SqliteStore` and `PostgresStore` are exported from `@bluelibs/runner/node` and support both `retention.onComplete` and `retention.receipts`.
 
 ## Testing

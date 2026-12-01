@@ -98,6 +98,10 @@ export class RabbitMQQueue implements IDurableQueue {
     return {
       ...parsed,
       attempts: nextAttempts,
+      reclaimed:
+        message.fields?.redelivered === true || (headerAttempts ?? 0) > 0
+          ? true
+          : undefined,
     } as QueueMessage<unknown>;
   }
 

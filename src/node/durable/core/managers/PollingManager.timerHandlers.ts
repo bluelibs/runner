@@ -37,6 +37,32 @@ export async function handleSleepTimer(params: {
     return false;
   }
 
+  if (params.store.commitSleepTimer) {
+    const committed = await params.store.commitSleepTimer({
+      executionId: params.timer.executionId,
+      stepId: params.timer.stepId,
+      timerId: params.timer.id,
+      completedAt: new Date(),
+    });
+    if (!committed.completed) {
+      return false;
+    }
+
+    if (!params.auditLogger.isEnabled()) {
+      return true;
+    }
+
+    await params.auditLogger.log({
+      kind: DurableAuditEntryKind.SleepCompleted,
+      executionId: params.timer.executionId,
+      workflowKey: committed.execution?.workflowKey,
+      attempt: committed.execution ? committed.execution.attempt : 0,
+      stepId: params.timer.stepId,
+      timerId: params.timer.id,
+    });
+    return true;
+  }
+
   const existing = await params.store.getStepResult(
     params.timer.executionId,
     params.timer.stepId,
@@ -52,7 +78,7 @@ export async function handleSleepTimer(params: {
     result: { state: "completed" },
     completedAt: new Date(),
   });
-  await clearExecutionCurrentIfSuspendedOnStep(
+  const execution = await clearExecutionCurrentIfSuspendedOnStep(
     params.store,
     params.timer.executionId,
     {
@@ -65,7 +91,6 @@ export async function handleSleepTimer(params: {
     return true;
   }
 
-  const execution = await params.store.getExecution(params.timer.executionId);
   await params.auditLogger.log({
     kind: DurableAuditEntryKind.SleepCompleted,
     executionId: params.timer.executionId,
@@ -82,6 +107,7 @@ export async function handleSignalTimeoutTimer(params: {
   store: IDurableStore;
   logger: Logger;
   timer: Timer;
+  onExecutionObserved?: (execution: Execution | null) => void;
 }): Promise<string | null> {
   if (
     params.timer.type !== TimerType.SignalTimeout ||
@@ -99,6 +125,14 @@ export async function handleSignalTimeoutTimer(params: {
     params.timer.stepId,
   );
   const currentSignalState = parseSignalState(currentSignalStep?.result);
+  if (
+    currentSignalStep !== null &&
+    (currentSignalState?.state !== "waiting" ||
+      (currentSignalState.timerId !== undefined &&
+        currentSignalState.timerId !== params.timer.id))
+  ) {
+    return null;
+  }
   const signalIdForLock = currentSignalState?.signalId ?? fallbackSignalId;
   const lockSignalId = signalIdForLock ?? "__unknown_signal_timeout__";
 
@@ -181,7 +215,7 @@ export async function handleSignalTimeoutTimer(params: {
           result: timedOutState,
           completedAt: new Date(),
         });
-        await clearExecutionCurrentIfSuspendedOnStep(
+        const execution = await clearExecutionCurrentIfSuspendedOnStep(
           params.store,
           params.timer.executionId!,
           {
@@ -189,6 +223,7 @@ export async function handleSignalTimeoutTimer(params: {
             kinds: ["waitForSignal"],
           },
         );
+        params.onExecutionObserved?.(execution);
 
         return { kind: "done" as const, signalId };
       },

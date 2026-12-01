@@ -3,6 +3,7 @@ import type {
   DurableExecutionCurrent,
   DurableExecutionCurrentWorkflowMeta,
   DurableExecutionCurrentStep,
+  Execution,
   ExecutionStatus,
 } from "./types";
 
@@ -177,7 +178,7 @@ export async function clearExecutionCurrentIfSuspendedOnStep(
     stepId: string;
     kinds: DurableExecutionCurrent["kind"][];
   },
-): Promise<void> {
+): Promise<Execution | null> {
   const execution = await store.getExecution(executionId);
   if (
     !execution ||
@@ -186,15 +187,14 @@ export async function clearExecutionCurrentIfSuspendedOnStep(
     execution.current.stepId !== params.stepId ||
     !params.kinds.includes(execution.current.kind)
   ) {
-    return;
+    return execution;
   }
 
-  await store.saveExecutionIfStatus(
-    {
-      ...execution,
-      current: undefined,
-      updatedAt: new Date(),
-    },
-    ["sleeping"],
-  );
+  const clearedExecution: Execution = {
+    ...execution,
+    current: undefined,
+    updatedAt: new Date(),
+  };
+  await store.saveExecutionIfStatus(clearedExecution, ["sleeping"]);
+  return clearedExecution;
 }

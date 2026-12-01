@@ -38,6 +38,17 @@ export function assertFiniteDurationMs(label: string, value: unknown): void {
   }
 }
 
+/** Prevents Node from turning an out-of-range polling delay into a 1 ms timer. */
+export function assertWaitPollIntervalMs(value: number | undefined): void {
+  assertFiniteDurationMs("wait poll interval", value);
+  if (value !== undefined && (value < 1 || value > 2_147_483_647)) {
+    durableExecutionInvariantError.throw({
+      message:
+        "Invalid wait poll interval: expected a delay from 1 to 2147483647 milliseconds.",
+    });
+  }
+}
+
 const timeoutExceededSymbol = Symbol("runner.timeoutExceeded");
 
 type TimeoutExceededError = Error & {

@@ -2,6 +2,7 @@ import type { Logger } from "../../../models/Logger";
 
 export type ConsumeMessage = {
   content: Buffer;
+  fields?: { redelivered?: boolean };
   properties?: {
     headers?: Record<string, unknown>;
   };
