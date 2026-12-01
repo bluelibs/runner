@@ -453,7 +453,9 @@ await durableRuntime.signal(executionId, Approved, {
 
 Send a signal after the workflow registers its matching waiter. Early or
 otherwise undeliverable signals throw `errors.durableSignalNotWaitingError`.
-Previously buffered signals still drain in FIFO order.
+Previously buffered signals still drain in FIFO order. Built-in stores also
+persist the resume timer with the signal checkpoint, so a timer worker can
+dispatch it if the sender stops after commit.
 
 **Signal contract** (optional whitelist):
 

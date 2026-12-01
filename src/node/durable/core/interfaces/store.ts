@@ -59,6 +59,22 @@ export type ExpectedExecutionStatuses = readonly [
  */
 export type ScheduleUpdate = Omit<Partial<Schedule>, "id">;
 
+/** Records needed to complete one persisted signal waiter. */
+export interface SignalDeliveryCommit {
+  /** Execution receiving the signal. */
+  executionId: string;
+  /** Signal ID on the waiter. */
+  signalId: string;
+  /** Step ID on the waiter. */
+  stepId: string;
+  /** Completed step checkpoint, including the delivered payload. */
+  stepResult: StepResult;
+  /** Delivery record to append to signal history. */
+  signalRecord: DurableSignalRecord;
+  /** Existing signal timeout to remove when the waiter completes. */
+  timerId?: string;
+}
+
 export interface IDurableStore {
   /** True when multiple worker processes can share this store backend (e.g. PostgreSQL or Redis). */
   readonly isSharedAcrossProcesses?: boolean;
@@ -290,14 +306,15 @@ export interface IDurableStore {
    * up the optional timeout timer. Returns false when the waiter/step no longer
    * matches an active waiting signal and the caller should re-check state.
    */
-  commitSignalDelivery?(params: {
-    executionId: string;
-    signalId: string;
-    stepId: string;
-    stepResult: StepResult;
-    signalRecord: DurableSignalRecord;
-    timerId?: string;
-  }): Promise<boolean>;
+  commitSignalDelivery?(params: SignalDeliveryCommit): Promise<boolean>;
+  /**
+   * Commits signal delivery and the supplied pending resume timer in one write.
+   * Returns false without scheduling the timer if the waiter is no longer live.
+   */
+  commitSignalDeliveryAndWake?(
+    params: SignalDeliveryCommit,
+    resumeTimer: Timer,
+  ): Promise<boolean>;
   takeNextSignalWaiter(
     executionId: string,
     signalId: string,

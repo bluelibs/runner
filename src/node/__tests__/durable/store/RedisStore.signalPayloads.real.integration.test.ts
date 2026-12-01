@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { RedisStore } from "../../../durable/store/RedisStore";
 import {
   ExecutionStatus,
+  TimerStatus,
+  TimerType,
   type Execution,
   type StepResult,
 } from "../../../durable/core/types";
@@ -108,7 +110,21 @@ function completedStep(stepId: string, result: unknown): StepResult {
         stepId: "__signal:paid",
         sortKey: "a",
       });
-      await store.commitSignalDelivery({
+      const timeout = {
+        id: "signal-timeout",
+        executionId: "e1",
+        type: TimerType.SignalTimeout,
+        fireAt: new Date(0),
+        status: TimerStatus.Pending,
+      };
+      const wakeup = {
+        ...timeout,
+        id: "signal_resume:e1:__signal:paid",
+        type: TimerType.Retry,
+      };
+      await store.createTimer(timeout);
+      expect(await store.getExecutionTimers("e1")).toEqual([timeout]);
+      const delivery = {
         executionId: "e1",
         signalId: "paid",
         stepId: "__signal:paid",
@@ -117,7 +133,16 @@ function completedStep(stepId: string, result: unknown): StepResult {
           payload,
         }),
         signalRecord: record("r1"),
-      });
+        timerId: timeout.id,
+      };
+      await expect(
+        store.commitSignalDeliveryAndWake(delivery, wakeup),
+      ).resolves.toBe(true);
+      await expect(
+        store.commitSignalDeliveryAndWake(delivery, { ...wakeup, id: "stale" }),
+      ).resolves.toBe(false);
+      expect(await store.getExecutionTimers("e1")).toEqual([wakeup]);
+      expect(await store.getReadyTimers(new Date(0))).toEqual([wakeup]);
       expect(
         (await store.getStepResult("e1", "__signal:paid"))?.result,
       ).toEqual({ state: "completed", payload });

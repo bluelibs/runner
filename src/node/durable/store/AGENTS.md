@@ -35,7 +35,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - History collection rechecks the current retention deadline after selecting due IDs; the Redis commit then compares the exact record again. A policy extension must win in either race window.
 - Continuation commits close the prior run, link the successor, and migrate all previously queued signals together, including legacy backlogs that exceed the enqueue cap.
 - Signal backlog remains FIFO and retains repeated identical signals; history and backlog are different records.
-- Completing a waiter must commit the step, remove the waiter, and handle its timeout consistently.
+- Completing a waiter must commit the step, remove the waiter, and handle its timeout consistently. Built-in signal delivery also writes the resume timer and its indexes in the same mutation.
 - Claimed timers and locks use owner tokens/leases; stale owners cannot renew or finalize another owner's work.
 - PostgreSQL schema creation uses one transaction and a shared advisory lock. Batch timer claims lock timer rows before conditionally inserting or taking over claims in the same transaction. SQL command FIFO/timer writes lock the target execution before queue rows. SQL adapters reuse a bounded cache of prepared SQLite statements and PostgreSQL placeholder rewrites.
 - SQLite adapters sharing an injected connection also share its transaction and read serialization.

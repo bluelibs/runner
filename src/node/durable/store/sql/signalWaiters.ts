@@ -1,10 +1,11 @@
 import {
   isExecutionTerminal,
   type ExecutionStatus,
-  type DurableSignalRecord,
   type DurableSignalWaiter,
   type StepResult,
+  type Timer,
 } from "../../core/types";
+import type { SignalDeliveryCommit } from "../../core/interfaces/store";
 import { parseSignalState } from "../../core/utils";
 import { saveStepResultInTx } from "./executionViews";
 import type { SqlStoreRuntime } from "./runtime";
@@ -13,6 +14,7 @@ import {
   trimHistory,
   writeSignalStateInTx,
 } from "./signalState";
+import { deleteTimerInTx, upsertTimerInTx } from "./timers";
 import { forUpdate } from "./types";
 
 export async function upsertSignalWaiter(
@@ -58,14 +60,8 @@ export async function peekNextSignalWaiter(
 
 export async function commitSignalDelivery(
   runtime: SqlStoreRuntime,
-  params: {
-    executionId: string;
-    signalId: string;
-    stepId: string;
-    stepResult: StepResult;
-    signalRecord: DurableSignalRecord;
-    timerId?: string;
-  },
+  params: SignalDeliveryCommit,
+  resumeTimer?: Timer,
 ): Promise<boolean> {
   return runtime.withWriteTx(async (tx) => {
     const execution = await tx.get<{ status: ExecutionStatus }>(
@@ -120,10 +116,10 @@ export async function commitSignalDelivery(
       [runtime.namespace, params.executionId, params.signalId, params.stepId],
     );
     if (params.timerId) {
-      await tx.run(
-        `DELETE FROM runner_durable_timers WHERE namespace = ? AND id = ?`,
-        [runtime.namespace, params.timerId],
-      );
+      await deleteTimerInTx(runtime, tx, params.timerId);
+    }
+    if (resumeTimer) {
+      await upsertTimerInTx(runtime, tx, resumeTimer);
     }
     return true;
   });

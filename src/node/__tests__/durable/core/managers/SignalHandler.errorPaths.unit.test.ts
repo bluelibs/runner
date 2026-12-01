@@ -15,10 +15,9 @@ describe("durable: SignalHandler error paths", () => {
     }
 
     const store = new ThrowingStore();
-    Object.defineProperty(store, "commitSignalDelivery", {
-      value: undefined,
-      configurable: true,
-      writable: true,
+    Object.defineProperties(store, {
+      commitSignalDelivery: { value: undefined },
+      commitSignalDeliveryAndWake: { value: undefined },
     });
     const service = new DurableService({ store, tasks: [] });
 
@@ -105,13 +104,17 @@ describe("durable: SignalHandler error paths", () => {
     ]);
   });
 
-  it("uses atomic signal delivery when the store supports it", async () => {
+  it("creates the resume timer separately for a legacy atomic store", async () => {
     const commitSignalDelivery = jest.fn(async () => true);
     const store = new MemoryStore();
     const customStore = Object.create(store) as MemoryStore & {
       commitSignalDelivery: typeof commitSignalDelivery;
     };
+    Object.defineProperty(customStore, "commitSignalDeliveryAndWake", {
+      value: undefined,
+    });
     customStore.commitSignalDelivery = commitSignalDelivery;
+    const createTimer = jest.spyOn(customStore, "createTimer");
     const service = new DurableService({
       store: customStore,
       tasks: [],
@@ -143,25 +146,30 @@ describe("durable: SignalHandler error paths", () => {
         stepId: "__signal:paid",
       }),
     );
+    expect(createTimer).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "signal_resume:e1:__signal:paid" }),
+    );
   });
 
   it("rejects delivery when atomic delivery reports a stale waiter race", async () => {
     const store = new MemoryStore();
     const customStore = Object.create(store) as MemoryStore & {
-      commitSignalDelivery: jest.MockedFunction<
-        NonNullable<MemoryStore["commitSignalDelivery"]>
+      commitSignalDeliveryAndWake: jest.MockedFunction<
+        NonNullable<MemoryStore["commitSignalDeliveryAndWake"]>
       >;
     };
-    customStore.commitSignalDelivery = jest.fn(async (_params) => {
-      await store.saveStepResult({
-        executionId: "e1",
-        stepId: "__signal:paid",
-        result: { state: "completed", payload: { paidAt: 4 } },
-        completedAt: new Date(),
-      });
-      await store.deleteSignalWaiter("e1", "paid", "__signal:paid");
-      return false;
-    });
+    customStore.commitSignalDeliveryAndWake = jest.fn(
+      async (_params, _resumeTimer) => {
+        await store.saveStepResult({
+          executionId: "e1",
+          stepId: "__signal:paid",
+          result: { state: "completed", payload: { paidAt: 4 } },
+          completedAt: new Date(),
+        });
+        await store.deleteSignalWaiter("e1", "paid", "__signal:paid");
+        return false;
+      },
+    );
 
     const queue = {
       enqueued: [] as Array<{ type: string; payload: { executionId: string } }>,
@@ -201,7 +209,7 @@ describe("durable: SignalHandler error paths", () => {
       service.signal("e1", Paid, { paidAt: 4 }),
     ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
-    expect(customStore.commitSignalDelivery).toHaveBeenCalled();
+    expect(customStore.commitSignalDeliveryAndWake).toHaveBeenCalled();
     expect(queue.enqueued).toEqual([]);
     expect(await store.getSignalState("e1", "paid")).toBeNull();
   });
@@ -209,11 +217,13 @@ describe("durable: SignalHandler error paths", () => {
   it("fails fast when atomic signal delivery keeps reporting conflicts forever", async () => {
     const store = new MemoryStore();
     const customStore = Object.create(store) as MemoryStore & {
-      commitSignalDelivery: jest.MockedFunction<
-        NonNullable<MemoryStore["commitSignalDelivery"]>
+      commitSignalDeliveryAndWake: jest.MockedFunction<
+        NonNullable<MemoryStore["commitSignalDeliveryAndWake"]>
       >;
     };
-    customStore.commitSignalDelivery = jest.fn(async (_params) => false);
+    customStore.commitSignalDeliveryAndWake = jest.fn(
+      async (_params, _resumeTimer) => false,
+    );
     const service = new DurableService({
       store: customStore,
       tasks: [],
@@ -237,6 +247,6 @@ describe("durable: SignalHandler error paths", () => {
     await expect(service.signal("e1", Paid, { paidAt: 5 })).rejects.toThrow(
       "exceeded the atomic commit retry budget",
     );
-    expect(customStore.commitSignalDelivery).toHaveBeenCalledTimes(10);
+    expect(customStore.commitSignalDeliveryAndWake).toHaveBeenCalledTimes(10);
   });
 });

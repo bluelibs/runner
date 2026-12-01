@@ -13,7 +13,7 @@
 - Saturated workflow concurrency retries start at 100 ms and back off with jitter up to one second. Rate-limit retries still follow the fixed window.
 - Resource middleware runs after its required dependencies are prepared, and startup reports dependency cycles before initialization.
 - Custom durable task executors receive schema-parsed inputs. Executors that already validate through their own execution pipeline can declare `validatesTaskInput: true`.
-- `durable.signal()` requires a registered matching waiter and throws `durableSignalNotWaitingError` when delivery is unavailable. Senders can retry after the workflow is waiting. Signals already buffered on disk still drain in FIFO order.
+- `durable.signal()` requires a registered matching waiter and throws `durableSignalNotWaitingError` when delivery is unavailable. Senders can retry after the workflow is waiting. Signals already buffered on disk still drain in FIFO order. Built-in stores persist the resume timer with the accepted signal.
 - Deserialization bounds payload size and revival work. The default symbol policy accepts well-known symbols. Use `symbolPolicy: "allow-all"` only for trusted data that needs registered global symbols.
 - For signed RPC lanes, opt into `replayProtection` on both peers and register a shared, durable `exposure.requestReceiptStore` on serving workers. A duplicate receives a conflict response. A lost reply leaves the result unknown to the caller.
 - Tasks with custom result parsers can resume external caching by providing a `validateCachedResult` predicate that checks the stored output shape.

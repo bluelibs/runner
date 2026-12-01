@@ -1,3 +1,4 @@
+import { TimerStatus, TimerType } from "../../../durable/core/types";
 import {
   serializer,
   setupRedisStoreMock,
@@ -6,6 +7,47 @@ import {
 const harness = setupRedisStoreMock();
 
 describe("durable: RedisStore signals (mock)", () => {
+  it("passes the resume timer and execution index to the same signal commit", async () => {
+    const { redisMock, store } = harness;
+    redisMock.eval.mockResolvedValueOnce(1);
+    const fireAt = new Date();
+    const wakeup = {
+      id: "signal_resume:e1:approval",
+      executionId: "e1",
+      fireAt,
+      status: TimerStatus.Pending,
+      type: TimerType.Retry,
+    };
+    await expect(
+      store.commitSignalDeliveryAndWake(
+        {
+          executionId: "e1",
+          signalId: "paid",
+          stepId: "approval",
+          stepResult: {
+            executionId: "e1",
+            stepId: "approval",
+            result: { state: "completed", payload: 42 },
+            completedAt: fireAt,
+          },
+          signalRecord: { id: "s1", payload: 42, receivedAt: fireAt },
+          timerId: "signal-timeout",
+        },
+        wakeup,
+      ),
+    ).resolves.toBe(true);
+    expect(redisMock.eval).toHaveBeenCalledTimes(1);
+    const [, keyCount, ...keysAndArgs] = redisMock.eval.mock.calls[0]!;
+    expect(keysAndArgs.slice(0, keyCount)).toContain(
+      "durable:execution_timers:e1",
+    );
+    expect(keysAndArgs.slice(-3)).toEqual([
+      wakeup.id,
+      serializer.stringify(wakeup),
+      fireAt.getTime(),
+    ]);
+  });
+
   it("throws when Lua reports corrupted signal state", async () => {
     const { redisMock, store } = harness;
     redisMock.eval.mockResolvedValueOnce(

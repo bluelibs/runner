@@ -1,9 +1,12 @@
-import type { IDurableStore } from "../interfaces/store";
+import type { IDurableStore, SignalDeliveryCommit } from "../interfaces/store";
 import type { ITask } from "../../../../types/task";
 import type { Logger } from "../../../../models/Logger";
 import {
   type DurableSignalRecord,
+  type Timer,
   ExecutionStatus,
+  TimerStatus,
+  TimerType,
   isExecutionTerminal,
 } from "../types";
 import { getDeclaredDurableWorkflowSignalIds } from "../../tags/durableWorkflow.tag";
@@ -34,7 +37,12 @@ export interface SignalHopDeps {
 export type SignalHopOutcome =
   | { kind: "not-waiting" }
   | { kind: "follow"; nextExecutionId: string }
-  | { kind: "delivered"; auditStepId: string };
+  | {
+      kind: "delivered";
+      stepId: string;
+      wakeup: Timer;
+      wakeupCommitted: boolean;
+    };
 
 const MAX_COMMIT_CONFLICTS = 10;
 
@@ -92,28 +100,35 @@ async function commitDeliveredSignal(
     signalRecord: DurableSignalRecord;
     timerId?: string;
   },
-): Promise<boolean> {
+  wakeup: Timer,
+): Promise<"with-wake" | "without-wake" | false> {
   const stepResult = {
     executionId: params.executionId,
     stepId: params.stepId,
     result: params.completedSignalState,
     completedAt: new Date(),
   };
+  const delivery: SignalDeliveryCommit = {
+    executionId: params.executionId,
+    signalId: params.signalId,
+    stepId: params.stepId,
+    stepResult,
+    signalRecord: params.signalRecord,
+    timerId: params.timerId,
+  };
 
-  return await commitDurableWaitCompletion({
+  if (store.commitSignalDeliveryAndWake) {
+    return (
+      (await store.commitSignalDeliveryAndWake(delivery, wakeup)) && "with-wake"
+    );
+  }
+
+  const committed = await commitDurableWaitCompletion({
     store,
     stepResult,
     timerId: params.timerId,
     commitAtomically: store.commitSignalDelivery
-      ? async () =>
-          await store.commitSignalDelivery!({
-            executionId: params.executionId,
-            signalId: params.signalId,
-            stepId: params.stepId,
-            stepResult,
-            signalRecord: params.signalRecord,
-            timerId: params.timerId,
-          })
+      ? () => store.commitSignalDelivery!(delivery)
       : undefined,
     onFallbackCommitted: async () => {
       await runBestEffortCleanup(() =>
@@ -132,15 +147,16 @@ async function commitDeliveredSignal(
       );
     },
   });
+  return committed && "without-wake";
 }
 
-/** Completes the earliest live waiter; resolves its step id, or null if none. */
+/** Completes the earliest live waiter, or returns null when none can accept. */
 async function completeNextWaiter(
   deps: SignalHopDeps,
   executionId: string,
   signalId: string,
   record: DurableSignalRecord,
-): Promise<string | null> {
+): Promise<Extract<SignalHopOutcome, { kind: "delivered" }> | null> {
   let commitConflictCount = 0;
 
   for (;;) {
@@ -165,14 +181,25 @@ async function completeNextWaiter(
     )
       ? { state: "completed" as const, signalId, payload: record.payload }
       : { state: "completed" as const, payload: record.payload };
-    const committed = await commitDeliveredSignal(deps.store, {
+    const wakeup: Timer = {
+      id: `signal_resume:${executionId}:${waiter.stepId}`,
       executionId,
-      signalId,
-      stepId: waiter.stepId,
-      completedSignalState,
-      signalRecord: record,
-      timerId: waiterState.timerId ?? waiter.timerId,
-    });
+      type: TimerType.Retry,
+      fireAt: new Date(deps.store.getWorkflowTime?.() ?? Date.now()),
+      status: TimerStatus.Pending,
+    };
+    const committed = await commitDeliveredSignal(
+      deps.store,
+      {
+        executionId,
+        signalId,
+        stepId: waiter.stepId,
+        completedSignalState,
+        signalRecord: record,
+        timerId: waiterState.timerId ?? waiter.timerId,
+      },
+      wakeup,
+    );
     if (!committed) {
       const execution = await deps.store.getExecution(executionId);
       if (!execution || isExecutionTerminal(execution.status)) return null;
@@ -190,7 +217,12 @@ async function completeNextWaiter(
       signalId,
       stepId: waiter.stepId,
     });
-    return waiter.stepId;
+    return {
+      kind: "delivered",
+      stepId: waiter.stepId,
+      wakeup,
+      wakeupCommitted: committed === "with-wake",
+    };
   }
 }
 
@@ -251,18 +283,13 @@ export async function deliverSignalToHop(
     });
   }
 
-  const completedStepId = await completeNextWaiter(
+  const delivered = await completeNextWaiter(
     deps,
     hopExecutionId,
     signalId,
     params.record,
   );
-  if (completedStepId !== null) {
-    return {
-      kind: "delivered",
-      auditStepId: completedStepId,
-    };
-  }
+  if (delivered) return delivered;
 
   // Continue-as-new commits independently of signal registration.
   const latest = await deps.store.getExecution(hopExecutionId);

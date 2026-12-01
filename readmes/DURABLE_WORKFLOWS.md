@@ -913,11 +913,13 @@ recorded in execution-level history.
 
 Workflows still consume any signals buffered before the upgrade in FIFO order.
 
-The store commits the accepted payload before dispatching the execution wake-up.
-Use durable recovery to redispatch an execution if a process stops between
-those operations. Custom stores implementing `commitSignalDelivery()` must
-verify that the execution is live and commit the step, signal history, and
-waiter and timeout cleanup together.
+Built-in stores commit the signal checkpoint and its resume timer together. If
+the accepting process stops before dispatch, a timer worker can resume the
+execution from that checkpoint. Custom stores opt into this guarantee with
+`commitSignalDeliveryAndWake()`, which must verify a live waiter and atomically
+write the checkpoint, signal history, and resume timer alongside waiter and
+timeout cleanup. Custom stores using the older delivery contract schedule
+the wake-up separately and rely on durable recovery if that write is missed.
 
 ### Signal Contract
 

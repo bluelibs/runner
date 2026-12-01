@@ -144,16 +144,28 @@ export function registerSqlWaitersContractTests(
           fireAt: contractT0,
           status: TimerStatus.Pending,
         });
+        const wakeup = {
+          id: "signal_resume:e1:w-live",
+          executionId: "e1",
+          type: TimerType.Retry,
+          fireAt: contractT0,
+          status: TimerStatus.Pending,
+        };
         expect(
-          await store.commitSignalDelivery!({
-            executionId: "e1",
-            signalId: "s-live",
-            stepId: "w-live",
-            stepResult: liveStep,
-            signalRecord: liveSig,
-            timerId: "wt-1",
-          }),
+          await store.commitSignalDeliveryAndWake!(
+            {
+              executionId: "e1",
+              signalId: "s-live",
+              stepId: "w-live",
+              stepResult: liveStep,
+              signalRecord: liveSig,
+              timerId: "wt-1",
+            },
+            wakeup,
+          ),
         ).toBe(true);
+        expect(await store.getExecutionTimers!("e1")).toEqual([wakeup]);
+        await store.deleteTimer(wakeup.id);
         await store.saveStepResult({
           executionId: "e1",
           stepId: "w-notimer",

@@ -2,13 +2,14 @@ import {
   ExecutionStatus,
   isExecutionTerminal,
   MAX_SIGNAL_HISTORY_PER_KEY,
-  type DurableSignalRecord,
   type DurableSignalWaiter,
-  type StepResult,
+  type Timer,
 } from "../core/types";
+import type { SignalDeliveryCommit } from "../core/interfaces/store";
 import type { RedisStoreRuntime } from "./RedisStore.runtime";
 import { createRedisSignalState } from "./RedisStore.signalState";
 import { encodeSignalRecord } from "./RedisStore.signalRecordCodec";
+import { executionTimerIndexKey } from "./RedisStore.recovery";
 
 const terminalStatusesLua = Object.values(ExecutionStatus)
   .filter(isExecutionTerminal)
@@ -74,14 +75,8 @@ export async function peekNextSignalWaiter(
 
 export async function commitSignalDelivery(
   runtime: RedisStoreRuntime,
-  params: {
-    executionId: string;
-    signalId: string;
-    stepId: string;
-    stepResult: StepResult;
-    signalRecord: DurableSignalRecord;
-    timerId?: string;
-  },
+  params: SignalDeliveryCommit,
+  resumeTimer?: Timer,
 ): Promise<boolean> {
   const result = await runtime.redis.eval(
     `
@@ -145,11 +140,17 @@ export async function commitSignalDelivery(
       if ARGV[6] ~= "" then
         redis.call("hdel", KEYS[6], ARGV[6])
         redis.call("zrem", KEYS[7], ARGV[6])
+        redis.call("srem", KEYS[10], ARGV[6])
+      end
+      if ARGV[8] ~= "" then
+        redis.call("hset", KEYS[6], ARGV[8], ARGV[9])
+        redis.call("zadd", KEYS[7], ARGV[10], ARGV[8])
+        redis.call("sadd", KEYS[10], ARGV[8])
       end
 
       return 1
     `,
-    9,
+    10,
     runtime.signalKey(params.executionId, params.signalId),
     runtime.stepBucketKey(params.executionId),
     runtime.signalWaiterOrderKey(params.executionId, params.signalId),
@@ -159,6 +160,7 @@ export async function commitSignalDelivery(
     runtime.timersScheduleKey(),
     runtime.signalIdsKey(params.executionId),
     runtime.executionKey(params.executionId),
+    executionTimerIndexKey(runtime, params.executionId),
     params.stepId,
     params.signalId,
     runtime.serializer.stringify(params.stepResult),
@@ -168,6 +170,9 @@ export async function commitSignalDelivery(
     encodeSignalRecord(runtime, params.signalRecord),
     params.timerId ?? "",
     `${MAX_SIGNAL_HISTORY_PER_KEY}`,
+    resumeTimer?.id ?? "",
+    resumeTimer ? runtime.serializer.stringify(resumeTimer) : "",
+    resumeTimer?.fireAt.getTime() ?? 0,
   );
   runtime.assertEvalResultNotError(result);
   return Number(result) === 1;

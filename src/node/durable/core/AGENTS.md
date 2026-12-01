@@ -36,7 +36,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Persist the resolved workflow key, not an assumed local task id. Runner wiring resolves canonical ids and tag keys.
 - Replay uses stable step ids and persisted results; user ids beginning `__` or `rollback:` are reserved.
 - Implicit internal step ids are call-order based; preserve configured determinism warnings/errors.
-- Keep durable state mutation, waiter completion, and timer handling consistent with store atomic contracts.
+- Keep durable state mutation, waiter completion, and timer handling consistent with store atomic contracts. Signal delivery commits the completed checkpoint and resume timer together on stores that expose `commitSignalDeliveryAndWake()`. Eager dispatch can then use that timer as its fallback.
 - Continue-as-new links runs and migrates previously buffered signals atomically; pause/cancel races must win safely.
 - New signals require a registered, committable waiter. Rejected deliveries leave payload and history untouched; waits still drain legacy buffered signals in FIFO order.
 - Followed execution waits distinguish the requested root from the current continuation tip.

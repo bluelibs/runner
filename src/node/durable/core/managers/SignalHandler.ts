@@ -12,8 +12,7 @@ import type { Logger } from "../../../../models/Logger";
 import { DurableAuditEntryKind } from "../audit";
 import {
   type DurableSignalRecord,
-  TimerStatus,
-  TimerType,
+  type Timer,
   isExecutionTerminal,
 } from "../types";
 import { isMatchError } from "../../../../tools/check";
@@ -27,6 +26,7 @@ import {
 import {
   deliverSignalToHop,
   type SignalHopDeps,
+  type SignalHopOutcome,
 } from "./SignalHandler.delivery";
 
 export interface SignalHandlerCallbacks {
@@ -78,16 +78,12 @@ export class SignalHandler {
 
   private async resumeExecutionWithFailsafe(
     executionId: string,
-    stepId: string,
+    wakeup: Timer,
+    wakeupCommitted: boolean,
   ): Promise<void> {
-    const timerId = `signal_resume:${executionId}:${stepId}`;
-    await this.store.createTimer({
-      id: timerId,
-      executionId,
-      type: TimerType.Retry,
-      fireAt: new Date(),
-      status: TimerStatus.Pending,
-    });
+    if (!wakeupCommitted) {
+      await this.store.createTimer(wakeup);
+    }
 
     if (this.queue) {
       await this.queue.enqueue({
@@ -104,7 +100,7 @@ export class SignalHandler {
     }
 
     try {
-      await this.store.deleteTimer(timerId);
+      await this.store.deleteTimer(wakeup.id);
     } catch {
       // Best-effort timer cleanup; replay/locking keep duplicate resumes safe.
     }
@@ -163,7 +159,7 @@ export class SignalHandler {
         hopExecutionId = outcome.nextExecutionId;
         continue;
       }
-      await this.auditAndResume(hopExecutionId, signalId, outcome.auditStepId);
+      await this.auditAndResume(hopExecutionId, signalId, outcome);
       return;
     }
   }
@@ -171,7 +167,7 @@ export class SignalHandler {
   private async auditAndResume(
     executionId: string,
     signalId: string,
-    stepId: string,
+    delivery: Extract<SignalHopOutcome, { kind: "delivered" }>,
   ): Promise<void> {
     const execution = await this.store.getExecution(executionId);
     await this.auditLogger.log({
@@ -179,14 +175,18 @@ export class SignalHandler {
       executionId,
       workflowKey: execution?.workflowKey,
       attempt: execution ? execution.attempt : 0,
-      stepId,
+      stepId: delivery.stepId,
       signalId,
     });
 
     if (!execution) return;
     if (isExecutionTerminal(execution.status)) return;
 
-    await this.resumeExecutionWithFailsafe(executionId, stepId);
+    await this.resumeExecutionWithFailsafe(
+      executionId,
+      delivery.wakeup,
+      delivery.wakeupCommitted,
+    );
   }
 
   private validateSignalPayload<TPayload>(

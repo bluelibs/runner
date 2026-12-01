@@ -2,6 +2,7 @@ import type { DurableExecutionOwnership } from "../../core/interfaces/ownership"
 import type {
   IDurableStore,
   ScheduleUpdate,
+  SignalDeliveryCommit,
 } from "../../core/interfaces/store";
 import type {
   DurableExecutionWaiter,
@@ -119,15 +120,19 @@ export class SqlDurableStore
     );
   }
 
-  async commitSignalDelivery(params: {
-    executionId: string;
-    signalId: string;
-    stepId: string;
-    stepResult: StepResult;
-    signalRecord: DurableSignalRecord;
-    timerId?: string;
-  }): Promise<boolean> {
+  async commitSignalDelivery(params: SignalDeliveryCommit): Promise<boolean> {
     return signalWaiterOps.commitSignalDelivery(this.runtime, params);
+  }
+
+  async commitSignalDeliveryAndWake(
+    params: SignalDeliveryCommit,
+    resumeTimer: Timer,
+  ): Promise<boolean> {
+    return signalWaiterOps.commitSignalDelivery(
+      this.runtime,
+      params,
+      resumeTimer,
+    );
   }
 
   async takeNextSignalWaiter(
