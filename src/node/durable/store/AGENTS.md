@@ -25,7 +25,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `memory-store/runtime.ts`, `shared.ts`, and `snapshot.ts`: maps, cloning, durable mutation hooks, and restoration.
 - `memory-store/IndexedExecutions.ts` and `OrderedKeys.ts`: write-through query indexes.
 - `ownership.ts` scopes store calls without bypassing subclass hooks; backend runtimes own separate async-local ownership. `RedisStore.ownership.ts` checks the lease inside each mutation script; memory checks synchronously inside mutation permits.
-- `memory-store/IndexedTimers.ts` and `RedisStore.recovery.ts` index pending timers per execution. Redis legacy timers use paged HSCAN backfill; cleanup compares observed payloads so recreated timers keep membership.
+- `memory-store/IndexedTimers.ts` indexes pending timers both per execution and by `fireAt` via `OrderedKeys` for bounded ready-timer claims; `RedisStore.recovery.ts` indexes pending timers per execution (legacy timers use paged HSCAN backfill, and cleanup compares observed payloads so recreated timers keep membership).
 
 ## Persistence Contracts
 

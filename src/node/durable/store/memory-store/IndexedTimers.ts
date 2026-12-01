@@ -1,26 +1,47 @@
 import { TimerStatus, type Timer } from "../../core/types";
+import { OrderedKeys } from "./OrderedKeys";
 
-/** Derived pending-timer membership keeps recovery local to one execution. */
+const DATE_MS_OFFSET = 8_640_000_000_000_000n;
+
+function encodeFireAtMs(ms: number): string {
+  return (BigInt(Math.trunc(ms)) + DATE_MS_OFFSET).toString().padStart(17, "0");
+}
+
+function timerScheduleKey(timer: Timer): string {
+  return `${encodeFireAtMs(timer.fireAt.getTime())}:${timer.id}`;
+}
+
+/** Derived pending-timer indexes keep execution recovery and ready polling bounded. */
 export class IndexedTimers extends Map<string, Timer> {
   private readonly byExecution = new Map<string, Set<string>>();
+  private readonly pendingByFireAt = new OrderedKeys();
 
   override set(id: string, timer: Timer): this {
     this.delete(id);
     super.set(id, timer);
-    if (timer.executionId && timer.status === TimerStatus.Pending) {
-      const ids = this.byExecution.get(timer.executionId) ?? new Set<string>();
-      ids.add(id);
-      this.byExecution.set(timer.executionId, ids);
+    if (timer.status === TimerStatus.Pending) {
+      this.pendingByFireAt.add(timerScheduleKey(timer));
+      if (timer.executionId) {
+        const ids =
+          this.byExecution.get(timer.executionId) ?? new Set<string>();
+        ids.add(id);
+        this.byExecution.set(timer.executionId, ids);
+      }
     }
     return this;
   }
 
   override delete(id: string): boolean {
     const timer = this.get(id);
-    if (timer?.executionId) {
-      const ids = this.byExecution.get(timer.executionId);
-      ids?.delete(id);
-      if (ids?.size === 0) this.byExecution.delete(timer.executionId);
+    if (timer) {
+      if (timer.status === TimerStatus.Pending) {
+        this.pendingByFireAt.delete(timerScheduleKey(timer));
+      }
+      if (timer.executionId) {
+        const ids = this.byExecution.get(timer.executionId);
+        ids?.delete(id);
+        if (ids?.size === 0) this.byExecution.delete(timer.executionId);
+      }
     }
     return super.delete(id);
   }
@@ -28,11 +49,20 @@ export class IndexedTimers extends Map<string, Timer> {
   override clear(): void {
     super.clear();
     this.byExecution.clear();
+    this.pendingByFireAt.clear();
   }
 
   forExecution(executionId: string): Timer[] {
     return [...(this.byExecution.get(executionId) ?? [])].map(
       (id) => this.get(id)!,
+    );
+  }
+
+  forEachReadyUpTo(now: Date, visit: (timer: Timer) => boolean | void): void {
+    // ASCII ';' (59) sorts immediately after ':' (58), capturing every id at `fireAt <= now`.
+    const maxKey = `${encodeFireAtMs(now.getTime())};`;
+    this.pendingByFireAt.forEachUpTo(maxKey, (key) =>
+      visit(this.get(key.slice(18))!),
     );
   }
 }

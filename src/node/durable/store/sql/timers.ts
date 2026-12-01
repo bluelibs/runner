@@ -118,6 +118,17 @@ export async function claimReadyTimers(
   ttlMs: number,
 ): Promise<Timer[]> {
   if (limit <= 0) return [];
+  if (runtime.backend.dialect === "sqlite") {
+    const hasReady = await runtime.withRead((exec) =>
+      exec.get<{ ready: number }>(
+        `SELECT 1 AS ready FROM runner_durable_timers
+         WHERE namespace = ? AND status = ? AND fire_at_ms <= ?
+         LIMIT 1`,
+        [runtime.namespace, TimerStatus.Pending, now.getTime()],
+      ),
+    );
+    if (!hasReady) return [];
+  }
   return runtime.withRawTx(async (tx) => {
     const nowClock = nowMsSql(tx.dialect);
     const skipLocked =
@@ -224,22 +235,13 @@ export async function releaseTimerClaim(
   return runtime.withWriteTx(async (tx) => {
     const resource = timerClaimResource(timerId);
     const nowClock = nowMsSql(tx.dialect);
-    const row = await tx.get<{
-      lock_id: string;
-      active: boolean | number;
-    }>(
-      `SELECT lock_id, (expires_at_ms > ${nowClock.expr}) AS active FROM runner_durable_locks
-       WHERE namespace = ? AND resource = ?${forUpdate(tx.dialect)}`,
-      [...nowClock.params, runtime.namespace, resource],
+    const deleted = await tx.get<{ resource: string }>(
+      `DELETE FROM runner_durable_locks
+       WHERE namespace = ? AND resource = ? AND lock_id = ? AND expires_at_ms > ${nowClock.expr}
+       RETURNING resource`,
+      [runtime.namespace, resource, workerId, ...nowClock.params],
     );
-    if (!row || row.lock_id !== workerId || !row.active) {
-      return false;
-    }
-    await tx.run(
-      `DELETE FROM runner_durable_locks WHERE namespace = ? AND resource = ?`,
-      [runtime.namespace, resource],
-    );
-    return true;
+    return deleted !== null;
   });
 }
 
@@ -249,28 +251,24 @@ export async function finalizeClaimedTimer(
   workerId: string,
 ): Promise<boolean> {
   return runtime.withWriteTx(async (tx) => {
-    // Batch claiming locks the timer before its claim.
-    await tx.get(
-      `SELECT id FROM runner_durable_timers WHERE namespace = ? AND id = ?${forUpdate(tx.dialect)}`,
-      [runtime.namespace, timerId],
-    );
+    if (tx.dialect === "postgres") {
+      // Batch claiming locks the timer before its claim.
+      await tx.get(
+        `SELECT id FROM runner_durable_timers WHERE namespace = ? AND id = ?${forUpdate(tx.dialect)}`,
+        [runtime.namespace, timerId],
+      );
+    }
     const resource = timerClaimResource(timerId);
     const nowClock = nowMsSql(tx.dialect);
-    const row = await tx.get<{
-      lock_id: string;
-      active: boolean | number;
-    }>(
-      `SELECT lock_id, (expires_at_ms > ${nowClock.expr}) AS active FROM runner_durable_locks
-       WHERE namespace = ? AND resource = ?${forUpdate(tx.dialect)}`,
-      [...nowClock.params, runtime.namespace, resource],
+    const deleted = await tx.get<{ resource: string }>(
+      `DELETE FROM runner_durable_locks
+       WHERE namespace = ? AND resource = ? AND lock_id = ? AND expires_at_ms > ${nowClock.expr}
+       RETURNING resource`,
+      [runtime.namespace, resource, workerId, ...nowClock.params],
     );
-    if (!row || row.lock_id !== workerId || !row.active) {
+    if (!deleted) {
       return false;
     }
-    await tx.run(
-      `DELETE FROM runner_durable_locks WHERE namespace = ? AND resource = ?`,
-      [runtime.namespace, resource],
-    );
     await deleteTimerInTx(runtime, tx, timerId);
     return true;
   });

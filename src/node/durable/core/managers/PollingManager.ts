@@ -1,7 +1,7 @@
 import type { IDurableStore } from "../interfaces/store";
 import type { IDurableQueue } from "../interfaces/queue";
 import { DurableAuditEntryKind } from "../audit";
-import { TimerType, type Timer } from "../types";
+import { TimerType, type Execution, type Timer } from "../types";
 import type { AuditLogger } from "./AuditLogger";
 import type { TaskRegistry } from "./TaskRegistry";
 import type { ScheduleManager } from "./ScheduleManager";
@@ -24,6 +24,8 @@ import { nextCommandWakeup } from "../commandWakeup";
 
 /** Internal timer-driver configuration, normalized from public timer settings. */
 export type PollingConfig = DurableTimerConfig;
+
+const REFILL_COALESCE_DELAY_MS = 5;
 
 export interface PollingManagerCallbacks {
   processExecution: (executionId: string) => Promise<void>;
@@ -51,6 +53,8 @@ export class PollingManager {
   private lastClaimWasFull = true;
   private pollingTimer: ReturnType<typeof setTimeout> | null = null;
   private pollingWake: (() => void) | null = null;
+  private refillCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
+  private microtaskWakeScheduled = false;
   private readonly logger: Logger;
 
   constructor(
@@ -90,6 +94,7 @@ export class PollingManager {
 
   async cooldown(): Promise<void> {
     this.isRunning = false;
+    this.clearRefillCoalesceTimer();
     this.wakePollingLoop();
   }
 
@@ -281,21 +286,24 @@ export class PollingManager {
         timer.executionId &&
         timer.stepId
       ) {
+        const observed: { execution: Execution | null } = { execution: null };
         const persistedSignalId = await handleSignalTimeoutTimer({
           store: this.store,
           logger: this.logger,
           timer,
+          onExecutionObserved: (execution) => {
+            observed.execution = execution;
+          },
         });
 
         if (persistedSignalId) {
           safeToFinalizeCurrentTimer = true;
           if (this.auditLogger.isEnabled()) {
-            const execution = await this.store.getExecution(timer.executionId);
-            const attempt = execution ? execution.attempt : 0;
+            const attempt = observed.execution ? observed.execution.attempt : 0;
             await this.auditLogger.log({
               kind: DurableAuditEntryKind.SignalTimedOut,
               executionId: timer.executionId,
-              workflowKey: execution?.workflowKey,
+              workflowKey: observed.execution?.workflowKey,
               attempt,
               stepId: timer.stepId,
               signalId: persistedSignalId,
@@ -478,10 +486,60 @@ export class PollingManager {
     // Refill immediately after saturation. Otherwise the regular poll will
     // discover timers that became available since the last claim.
     this.lastClaimWasFull = claimedTimers.length >= availableSlots;
+    if (!this.lastClaimWasFull) {
+      this.clearRefillCoalesceTimer();
+    }
 
     claimedTimers.forEach((timer) => {
       this.trackInFlightTimer(this.handleClaimedTimer(timer));
     });
+  }
+
+  private clearRefillCoalesceTimer(): void {
+    if (this.refillCoalesceTimer) {
+      clearTimeout(this.refillCoalesceTimer);
+      this.refillCoalesceTimer = null;
+    }
+  }
+
+  private scheduleMicrotaskWake(): void {
+    if (this.microtaskWakeScheduled) {
+      return;
+    }
+    this.microtaskWakeScheduled = true;
+    queueMicrotask(() => {
+      this.microtaskWakeScheduled = false;
+      if (this.isRunning && this.lastClaimWasFull) {
+        this.wakePollingLoop();
+      }
+    });
+  }
+
+  private scheduleRefillWake(): void {
+    const concurrency = this.getConcurrency();
+    const availableSlots = concurrency - this.inFlightTimers.size;
+    const refillWatermark = Math.max(1, Math.ceil(concurrency / 2));
+
+    if (availableSlots >= refillWatermark) {
+      this.clearRefillCoalesceTimer();
+      this.scheduleMicrotaskWake();
+      return;
+    }
+
+    if (this.refillCoalesceTimer || this.microtaskWakeScheduled) {
+      return;
+    }
+
+    const delayMs = Math.min(
+      REFILL_COALESCE_DELAY_MS,
+      this.getPollingIntervalMs(),
+    );
+    const timer = setTimeout(() => {
+      this.refillCoalesceTimer = null;
+      this.wakePollingLoop();
+    }, delayMs);
+    this.refillCoalesceTimer = timer;
+    timer.unref?.();
   }
 
   private wakePollingLoop(): void {
@@ -531,7 +589,7 @@ export class PollingManager {
     void handling.finally(() => {
       this.inFlightTimers.delete(handling);
       if (this.isRunning && this.lastClaimWasFull) {
-        this.wakePollingLoop();
+        this.scheduleRefillWake();
       }
     });
     return handling;
