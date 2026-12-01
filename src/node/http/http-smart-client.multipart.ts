@@ -37,7 +37,10 @@ export function encodeMultipart(
   manifestText: string,
   files: ReturnType<typeof buildNodeManifest>["files"],
   boundary: string,
-): Readable {
+) {
+  let activeFile: Readable | undefined;
+  let stopped = false;
+
   async function* gen(): AsyncGenerator<Buffer> {
     const boundaryLine = `--${boundary}`;
 
@@ -60,8 +63,13 @@ export function encodeMultipart(
       if (entry.source.type === "buffer") {
         yield entry.source.buffer;
       } else {
-        for await (const chunk of entry.source.stream) {
-          yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+        activeFile = entry.source.stream;
+        try {
+          for await (const chunk of activeFile) {
+            yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+          }
+        } finally {
+          activeFile = undefined;
         }
       }
       yield CRLF_BUFFER;
@@ -69,5 +77,16 @@ export function encodeMultipart(
     // Closing boundary
     yield Buffer.from(`${boundaryLine}--${CRLF}`, "utf8");
   }
-  return Readable.from(gen());
+  const body = Readable.from(gen());
+  return {
+    body,
+    stop(): boolean {
+      if (stopped || body.readableEnded) return false;
+      stopped = true;
+      // Stopping the outer reader alone would leave a pending file read.
+      activeFile?.destroy();
+      body.destroy();
+      return true;
+    },
+  };
 }

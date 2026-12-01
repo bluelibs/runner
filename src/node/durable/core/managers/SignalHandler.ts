@@ -1,5 +1,9 @@
 import type { IDurableStore } from "../interfaces/store";
 import type { IDurableQueue } from "../interfaces/queue";
+import type {
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
+} from "../interfaces/service";
 import type { IEventDefinition } from "../../../../types/event";
 import type { ITask } from "../../../../types/task";
 import type { IValidationSchema } from "../../../../defs";
@@ -8,8 +12,7 @@ import type { Logger } from "../../../../models/Logger";
 import { DurableAuditEntryKind } from "../audit";
 import {
   type DurableSignalRecord,
-  TimerStatus,
-  TimerType,
+  type Timer,
   isExecutionTerminal,
 } from "../types";
 import { isMatchError } from "../../../../tools/check";
@@ -17,15 +20,20 @@ import { createExecutionId } from "../utils";
 import { withSignalLock } from "../signalWaiters";
 import {
   durableExecutionInvariantError,
+  durableSignalNotWaitingError,
   validationError,
 } from "../../../../errors";
 import {
   deliverSignalToHop,
   type SignalHopDeps,
+  type SignalHopOutcome,
 } from "./SignalHandler.delivery";
 
 export interface SignalHandlerCallbacks {
-  processExecution: (executionId: string) => Promise<void>;
+  processExecution: (
+    executionId: string,
+    options: ExecutionDispatchOptions,
+  ) => Promise<ExecutionDispatchResult>;
   resolveTask: (
     workflowKey: string,
     version?: number,
@@ -70,16 +78,12 @@ export class SignalHandler {
 
   private async resumeExecutionWithFailsafe(
     executionId: string,
-    stepId: string,
+    wakeup: Timer,
+    wakeupCommitted: boolean,
   ): Promise<void> {
-    const timerId = `signal_resume:${executionId}:${stepId}`;
-    await this.store.createTimer({
-      id: timerId,
-      executionId,
-      type: TimerType.Retry,
-      fireAt: new Date(),
-      status: TimerStatus.Pending,
-    });
+    if (!wakeupCommitted) {
+      await this.store.createTimer(wakeup);
+    }
 
     if (this.queue) {
       await this.queue.enqueue({
@@ -88,11 +92,15 @@ export class SignalHandler {
         maxAttempts: this.maxAttempts,
       });
     } else {
-      await this.callbacks.processExecution(executionId);
+      const outcome = await this.callbacks.processExecution(executionId, {
+        waitForLease: false,
+        reportLeaseUnavailable: true,
+      });
+      if (outcome === "lease-unavailable") return;
     }
 
     try {
-      await this.store.deleteTimer(timerId);
+      await this.store.deleteTimer(wakeup.id);
     } catch {
       // Best-effort timer cleanup; replay/locking keep duplicate resumes safe.
     }
@@ -144,46 +152,22 @@ export class SignalHandler {
           }),
       });
 
-      if (outcome.kind === "dropped") return;
+      if (outcome.kind === "not-waiting") {
+        return durableSignalNotWaitingError.throw({ executionId, signalId });
+      }
       if (outcome.kind === "follow") {
         hopExecutionId = outcome.nextExecutionId;
         continue;
-      }
-      if (outcome.kind === "stranded") {
-        await this.rehomeStrandedSignals(hopExecutionId, signalId);
-        return;
       }
       await this.auditAndResume(hopExecutionId, signalId, outcome);
       return;
     }
   }
 
-  /**
-   * Re-delivers records left queued on a run that continued after they were
-   * buffered. Only the signal that raced the commit can strand records (later
-   * signals see the continuation under the lock and follow it). Each record is
-   * delivered along the chain before it is dropped from the closed run, so a
-   * failure mid-way leaves it parked there instead of deleting it. This is
-   * not crash-safe: nothing retries the hand-off, so a record parked by a
-   * crash stays undelivered on the closed run (visible in its signal state).
-   */
-  private async rehomeStrandedSignals(
-    closedExecutionId: string,
-    signalId: string,
-  ): Promise<void> {
-    const stranded =
-      (await this.store.getSignalState(closedExecutionId, signalId))?.queued ??
-      [];
-    for (const record of stranded) {
-      await this.deliverAlongChain(closedExecutionId, signalId, record);
-      await this.store.consumeQueuedSignalRecord(closedExecutionId, signalId);
-    }
-  }
-
   private async auditAndResume(
     executionId: string,
     signalId: string,
-    delivered: { auditStepId: string; shouldResume: boolean },
+    delivery: Extract<SignalHopOutcome, { kind: "delivered" }>,
   ): Promise<void> {
     const execution = await this.store.getExecution(executionId);
     await this.auditLogger.log({
@@ -191,15 +175,18 @@ export class SignalHandler {
       executionId,
       workflowKey: execution?.workflowKey,
       attempt: execution ? execution.attempt : 0,
-      stepId: delivered.auditStepId,
+      stepId: delivery.stepId,
       signalId,
     });
 
-    if (!delivered.shouldResume) return;
     if (!execution) return;
     if (isExecutionTerminal(execution.status)) return;
 
-    await this.resumeExecutionWithFailsafe(executionId, delivered.auditStepId);
+    await this.resumeExecutionWithFailsafe(
+      executionId,
+      delivery.wakeup,
+      delivery.wakeupCommitted,
+    );
   }
 
   private validateSignalPayload<TPayload>(

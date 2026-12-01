@@ -7,7 +7,7 @@ describe("http-fetch-remote-lane.resource onRequest hook", () => {
     const fetchImpl: typeof fetch = (async (_url: any, _init?: any) => {
       // respond ok envelope
       return {
-        text: async () => JSON.stringify({ ok: true, result: 11 }),
+        body: new Response(JSON.stringify({ ok: true, result: 11 })).body,
       } as any;
     }) as any;
     const onRequest = async (ctx: {

@@ -1,3 +1,4 @@
+import { durableSignalNotWaitingError } from "../../../../../errors";
 import { createSignalWaiterSortKey } from "../../../../durable/core/signalWaiters";
 import { ExecutionStatus } from "../../../../durable/core/types";
 import type { MemoryStore } from "../../../../durable/store/MemoryStore";
@@ -7,110 +8,92 @@ import {
 } from "../../helpers/DurableService.signal.test.helpers";
 import { sleepingExecution } from "../../helpers/DurableService.unit.helpers";
 
-/**
- * Commits `root -> tip` right before the first buffer lands on `root`, i.e.
- * after signal delivery already decided `root` was the live target.
- */
-function continueBeforeFirstRootBuffer(
-  ref: { base?: MemoryStore },
-  options: { dropBuffer?: boolean } = {},
+async function setupContinuationRace(
+  prepareTip: (store: MemoryStore) => Promise<void>,
+  prepareRoot?: (store: MemoryStore) => Promise<void>,
 ) {
-  let continued = false;
-  return {
-    bufferSignalRecord: async (
-      ...args: Parameters<MemoryStore["bufferSignalRecord"]>
-    ) => {
-      const base = ref.base!;
-      if (!continued && args[0] === "root") {
-        continued = true;
-        const root = (await base.getExecution("root"))!;
-        await base.createContinuedExecution({
-          priorExecution: {
-            ...root,
-            status: ExecutionStatus.ContinuedAsNew,
-            continuedAsExecutionId: "tip",
-          },
-          successorExecution: sleepingExecution({
-            id: "tip",
-            continuedFromExecutionId: "root",
-          }),
-        });
-      }
-      if (options.dropBuffer) return;
-      return base.bufferSignalRecord(...args);
+  const setup = await signalSetup({
+    executionId: "root",
+    executionOverrides: { status: ExecutionStatus.Running },
+    storeOverrides: {
+      commitSignalDelivery: async (params) =>
+        setup.base.commitSignalDelivery(params),
+      peekNextSignalWaiter: async (...args) => {
+        if (args[0] === "root") {
+          const root = (await setup.base.getExecution("root"))!;
+          await setup.base.createContinuedExecution({
+            priorExecution: {
+              ...root,
+              status: ExecutionStatus.ContinuedAsNew,
+              continuedAsExecutionId: "tip",
+            },
+            successorExecution: sleepingExecution({
+              id: "tip",
+              continuedFromExecutionId: "root",
+            }),
+          });
+          await prepareTip(setup.base);
+        }
+        return setup.base.peekNextSignalWaiter(...args);
+      },
     },
-  };
+  });
+  await prepareRoot?.(setup.base);
+  return setup;
+}
+
+async function seedWaiter(
+  store: MemoryStore,
+  executionId: string,
+): Promise<void> {
+  await store.saveStepResult({
+    executionId,
+    stepId: "__signal:paid",
+    result: { state: "waiting", signalId: "paid" },
+    completedAt: new Date(),
+  });
+  await store.upsertSignalWaiter({
+    executionId,
+    signalId: "paid",
+    stepId: "__signal:paid",
+    sortKey: createSignalWaiterSortKey("paid", "__signal:paid"),
+  });
 }
 
 describe("durable: SignalHandler vs concurrent continuation", () => {
-  it("moves a record buffered on a just-continued run to the successor", async () => {
-    const ref: { base?: MemoryStore } = {};
-    const setup = await signalSetup({
-      executionId: "root",
-      executionOverrides: { status: ExecutionStatus.Running },
-      storeOverrides: continueBeforeFirstRootBuffer(ref),
-    });
-    const base = (ref.base = setup.base);
+  it("checks the successor when continuation races the root waiter read", async () => {
+    const { base, queue, service } = await setupContinuationRace(
+      (store) => seedWaiter(store, "tip"),
+      (store) => seedWaiter(store, "root"),
+    );
 
-    await setup.service.signal("root", Paid, { paidAt: 1 });
-
-    expect((await base.getSignalState("root", "paid"))?.queued).toEqual([]);
-    expect((await base.getSignalState("tip", "paid"))?.queued).toEqual([
-      expect.objectContaining({ payload: { paidAt: 1 } }),
-    ]);
-  });
-
-  it("delivers the stranded record to a waiter already parked on the successor", async () => {
-    const ref: { base?: MemoryStore } = {};
-    const setup = await signalSetup({
-      executionId: "root",
-      executionOverrides: { status: ExecutionStatus.Running },
-      storeOverrides: continueBeforeFirstRootBuffer(ref),
-    });
-    const base = (ref.base = setup.base);
-    // The successor may already be waiting by the time the drain runs.
-    const originalCreate = base.createContinuedExecution.bind(base);
-    jest
-      .spyOn(base, "createContinuedExecution")
-      .mockImplementation(async (params) => {
-        const committed = await originalCreate(params);
-        await base.saveStepResult({
-          executionId: "tip",
-          stepId: "__signal:paid",
-          result: { state: "waiting", signalId: "paid" },
-          completedAt: new Date(),
-        });
-        await base.upsertSignalWaiter({
-          executionId: "tip",
-          signalId: "paid",
-          stepId: "__signal:paid",
-          sortKey: createSignalWaiterSortKey("paid", "__signal:paid"),
-        });
-        return committed;
-      });
-
-    await setup.service.signal("root", Paid, { paidAt: 7 });
+    await service.signal("root", Paid, { paidAt: 7 });
 
     expect((await base.getStepResult("tip", "__signal:paid"))?.result).toEqual({
       state: "completed",
       payload: { paidAt: 7 },
     });
-    expect((await base.getSignalState("root", "paid"))?.queued).toEqual([]);
-    expect(setup.queue!.enqueued).toEqual([
+    expect(await base.getSignalState("root", "paid")).toBeNull();
+    expect((await base.getStepResult("root", "__signal:paid"))?.result).toEqual(
+      {
+        state: "waiting",
+        signalId: "paid",
+      },
+    );
+    expect((await base.getSignalState("tip", "paid"))?.queued).toEqual([]);
+    expect(queue!.enqueued).toEqual([
       { type: "resume", payload: { executionId: "tip" } },
     ]);
   });
 
-  it("has nothing to hand over when the closed run kept no backlog", async () => {
-    const ref: { base?: MemoryStore } = {};
-    const setup = await signalSetup({
-      executionId: "root",
-      executionOverrides: { status: ExecutionStatus.Running },
-      storeOverrides: continueBeforeFirstRootBuffer(ref, { dropBuffer: true }),
-    });
-    const base = (ref.base = setup.base);
+  it("leaves both runs untouched when the successor has no waiter", async () => {
+    const { base, service } = await setupContinuationRace(async () => {});
 
-    await setup.service.signal("root", Paid, { paidAt: 3 });
+    await expect(
+      service.signal("root", Paid, { paidAt: 3 }),
+    ).rejects.toMatchObject({
+      id: durableSignalNotWaitingError.id,
+    });
 
     expect(await base.getSignalState("root", "paid")).toBeNull();
     expect(await base.getSignalState("tip", "paid")).toBeNull();

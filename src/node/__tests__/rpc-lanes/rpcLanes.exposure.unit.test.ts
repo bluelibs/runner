@@ -6,7 +6,7 @@ describe("rpcLanes.exposure", () => {
     jest.restoreAllMocks();
   });
 
-  it("returns null auth-body decisions when the target is not served by the active lane set", async () => {
+  it("applies request body policy only to JWT-authenticated served lanes", async () => {
     let capturedOptions: any;
     jest
       .spyOn(exposureModule, "createNodeExposure")
@@ -32,11 +32,22 @@ describe("rpcLanes.exposure", () => {
       resolved: {
         mode: "network",
         profile: "server",
-        serveLaneIds: new Set(["lane-served"]),
-        taskLaneByTaskId: new Map([["task-off-lane", { id: "lane-off" }]]),
+        serveLaneIds: new Set(["lane-served", "lane-unsigned"]),
+        taskLaneByTaskId: new Map([
+          ["task-off-lane", { id: "lane-off" }],
+          ["task-signed", { id: "lane-served" }],
+          ["task-unsigned", { id: "lane-unsigned" }],
+        ]),
         eventLaneByEventId: new Map([["event-off-lane", { id: "lane-off" }]]),
-        bindingsByLaneId: new Map(),
-        serveTaskIds: new Set(["task-off-lane"]),
+        bindingsByLaneId: new Map([
+          ["lane-served", { auth: { secret: "shared-key" } }],
+          ["lane-unsigned", { auth: { mode: "none" } }],
+        ]),
+        serveTaskIds: new Set([
+          "task-off-lane",
+          "task-signed",
+          "task-unsigned",
+        ]),
         serveEventIds: new Set(["event-off-lane"]),
         taskAllowAsyncContext: new Map(),
         eventAllowAsyncContext: new Map(),
@@ -65,6 +76,22 @@ describe("rpcLanes.exposure", () => {
         "event-off-lane",
         "{}",
       ),
+    ).toBeNull();
+    const authorizeTaskBody = capturedOptions.authorization.authorizeTaskBody;
+    expect(
+      await authorizeTaskBody({ headers: {} }, "task-signed"),
+    ).toMatchObject({
+      status: 415,
+      body: { error: { code: "UNSUPPORTED_MEDIA_TYPE" } },
+    });
+    expect(
+      await authorizeTaskBody({ headers: {} }, "task-signed", ""),
+    ).toMatchObject({
+      status: 400,
+      body: { error: { code: "INVALID_JSON" } },
+    });
+    expect(
+      await authorizeTaskBody({ headers: {} }, "task-unsigned"),
     ).toBeNull();
   });
 });

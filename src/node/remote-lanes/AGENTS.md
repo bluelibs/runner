@@ -38,7 +38,7 @@ mechanics for RPC lanes and event lanes. Keep transport-specific routing in
 - Tokens bind lane, capability, optional target kind/id and payload hash, issuance,
   and expiry. Enforce configured algorithms/keys and signer/verifier readiness.
 - RPC token lifetime defaults to 60 seconds; queued events use messageTtlMs, explicit tokenTtlMs, then 24 hours. Queue backlog does not bypass signature, payload binding, or expiry.
-- Tokens are reusable while valid; this module does not provide replay deduplication.
+- Tokens are reusable while valid. Optional RPC replay protection claims durable receipts at the receiving RPC boundary. Queued Event Lanes depend on reusable tokens for valid redelivery.
 
 ## Tests And Further Reading
 

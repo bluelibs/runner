@@ -105,7 +105,12 @@ export const DateType: TypeDefinition<Date, string> = {
   id: "Date",
   is: (obj: unknown): obj is Date => obj instanceof Date,
   serialize: (date: Date) => date.toISOString(),
-  deserialize: (isoString: string) => new Date(isoString),
+  deserialize: (isoString: string) => {
+    if (typeof isoString !== "string") {
+      throw invalidPayloadError("Invalid Date payload");
+    }
+    return new Date(isoString);
+  },
   create: () => new Date(0),
   strategy: "value",
 };
@@ -143,8 +148,12 @@ export const MapType: TypeDefinition<
   id: "Map",
   is: (obj: unknown): obj is Map<unknown, unknown> => obj instanceof Map,
   serialize: (map: Map<unknown, unknown>) => Array.from(map.entries()),
-  deserialize: (entries: Array<readonly [unknown, unknown]>) =>
-    new Map(entries),
+  deserialize: (entries: Array<readonly [unknown, unknown]>) => {
+    if (!Array.isArray(entries)) {
+      throw invalidPayloadError("Invalid Map payload");
+    }
+    return new Map(entries);
+  },
   create: () => new Map<unknown, unknown>(),
 };
 
@@ -155,7 +164,12 @@ export const SetType: TypeDefinition<Set<unknown>, unknown[]> = {
   id: "Set",
   is: (obj: unknown): obj is Set<unknown> => obj instanceof Set,
   serialize: (set: Set<unknown>) => Array.from(set.values()),
-  deserialize: (values: unknown[]) => new Set(values),
+  deserialize: (values: unknown[]) => {
+    if (!Array.isArray(values)) {
+      throw invalidPayloadError("Invalid Set payload");
+    }
+    return new Set(values);
+  },
   create: () => new Set<unknown>(),
 };
 

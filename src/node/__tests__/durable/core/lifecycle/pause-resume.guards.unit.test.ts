@@ -145,9 +145,11 @@ describe("durable: pause/resume guards", () => {
     );
   });
 
-  it("aborts matching attempts on live pause_requested events", async () => {
+  it("uses the stored pause when a live notice arrives", async () => {
     const bus = new TestEventBus();
-    const manager = createManager({ store: new MemoryStore(), eventBus: bus });
+    const store = new MemoryStore();
+    await store.saveExecution(createExecution({ id: "e-match" }));
+    const manager = createManager({ store, eventBus: bus });
 
     const matching = new AbortController();
     const other = new AbortController();
@@ -168,7 +170,7 @@ describe("durable: pause/resume guards", () => {
     });
 
     expect(matching.signal.aborted).toBe(true);
-    expect(matching.signal.reason).toBe("pause-match");
+    expect(matching.signal.reason).toBe(EXECUTION_PAUSED_ABORT_REASON);
     expect(other.signal.aborted).toBe(false);
 
     await manager.stopLiveCancellationListener();

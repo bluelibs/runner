@@ -9,3 +9,9 @@ export const unauthorizedError = r
   .httpCode(401)
   .format(({ message }) => message)
   .build();
+
+export const administratorRequiredError = r
+  .error("administratorRequired")
+  .httpCode(403)
+  .format(() => "Administrator access required")
+  .build();

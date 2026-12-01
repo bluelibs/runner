@@ -311,7 +311,7 @@ Runner can cooperatively
 interrupt an active step during the abort window so the execution resumes on the
 next runtime instead of being failed.
 
-If a step is actively running, cancellation sets `cancelRequestedAt` immediately, aborts the step signal, and marks the execution `cancelled` once that attempt exits. Sleeping or waiting executions still cancel immediately.
+If a step is actively running, cancellation sets `cancelRequestedAt` immediately, aborts the step signal, and marks the execution `cancelled` once that attempt exits. Sleeping or waiting executions still cancel immediately. Redis control notifications prompt a store read before a worker aborts an attempt.
 
 ### Scheduling
 
@@ -451,7 +451,11 @@ await durableRuntime.signal(executionId, Approved, {
 });
 ```
 
-**Buffering**: Early signals queue FIFO per `executionId + signalId`. `waitForSignal()` consumes oldest.
+Send a signal after the workflow registers its matching waiter. Early or
+otherwise undeliverable signals throw `errors.durableSignalNotWaitingError`.
+Previously buffered signals still drain in FIFO order. Built-in stores also
+persist the resume timer with the signal checkpoint, so a timer worker can
+dispatch it if the sender stops after commit.
 
 **Signal contract** (optional whitelist):
 

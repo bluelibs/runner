@@ -4,7 +4,7 @@ import type {
   IDurableExecutionProcessor,
 } from "./interfaces/service";
 import { Logger } from "../../../models/Logger";
-import { durableExecutionInvariantError } from "../../../errors";
+import { parseWorkflowAdmissionRetry } from "./workflowAdmissionBackoff";
 
 /**
  * Durable queue consumer (worker process role).
@@ -84,57 +84,83 @@ export class DurableWorker {
   }
 
   private async processMessage(message: QueueMessage): Promise<void> {
+    const execution = this.getExecutionDispatch(message);
+    if (!execution) {
+      await this.queue.nack(message.id, false);
+      return;
+    }
+
+    const { executionId, workflowAdmissionRetry } = execution;
     let outcome: ExecutionDispatchResult;
     try {
-      outcome = await this.handleMessage(message);
-      if (outcome !== "lease-unavailable") {
-        await this.queue.ack(message.id);
-      }
+      outcome = await this.service.processExecution(executionId, {
+        waitForLease: message.reclaimed === true || message.type === "resume",
+        ...(workflowAdmissionRetry === undefined
+          ? {}
+          : { workflowAdmissionRetry }),
+        ...(this.queue.isAdvisoryDispatch === true
+          ? { respectRetryBackoff: true }
+          : {}),
+      });
     } catch (error) {
-      let shouldRequeue = message.attempts < message.maxAttempts;
-
-      if (!shouldRequeue) {
-        const executionId = this.extractExecutionId(message.payload);
-        if (executionId) {
-          try {
-            await this.service.failExecutionDeliveryExhausted(executionId, {
-              messageId: message.id,
-              attempts: message.attempts,
-              maxAttempts: message.maxAttempts,
-              errorMessage: this.extractErrorMessage(error),
-            });
-          } catch (terminalizationError) {
-            shouldRequeue = true;
-            try {
-              await this.logger.error(
-                "Durable worker failed to mark exhausted delivery as terminal.",
-                {
-                  error: terminalizationError,
-                  data: { messageId: message.id, executionId },
-                },
-              );
-            } catch {
-              // Logging must not affect message acknowledgement flow.
-            }
-          }
-        }
-      }
-
-      try {
-        await this.logger.error("Durable worker failed to process message.", {
-          error,
-          data: { messageId: message.id },
-        });
-      } catch {
-        // Logging must not affect message acknowledgement flow.
-      }
-      await this.queue.nack(message.id, shouldRequeue);
+      await this.handleProcessingError(message, executionId, error);
       return;
     }
 
     if (outcome === "lease-unavailable") {
       // The attempt did not run. Keep the delivery available even at the failure limit.
       await this.queue.nack(message.id, true);
+    } else {
+      await this.queue.ack(message.id);
+    }
+  }
+
+  private async handleProcessingError(
+    message: QueueMessage,
+    executionId: string,
+    error: unknown,
+  ): Promise<void> {
+    let shouldRequeue = message.attempts < message.maxAttempts;
+    if (!shouldRequeue && this.queue.canFailExecutionOnExhaustion === true) {
+      try {
+        await this.service.failExecutionDeliveryExhausted(executionId, {
+          messageId: message.id,
+          attempts: message.attempts,
+          maxAttempts: message.maxAttempts,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+      } catch (terminalizationError) {
+        shouldRequeue = true;
+        await this.logDeliveryError(
+          "Durable worker failed to mark exhausted delivery as terminal.",
+          message.id,
+          terminalizationError,
+          executionId,
+        );
+      }
+    }
+
+    await this.logDeliveryError(
+      "Durable worker failed to process message.",
+      message.id,
+      error,
+    );
+    await this.queue.nack(message.id, shouldRequeue);
+  }
+
+  private async logDeliveryError(
+    message: string,
+    messageId: string,
+    error: unknown,
+    executionId?: string,
+  ): Promise<void> {
+    try {
+      await this.logger.error(message, {
+        error,
+        data: { messageId, ...(executionId ? { executionId } : {}) },
+      });
+    } catch {
+      // Logging must not affect message acknowledgement flow.
     }
   }
 
@@ -165,47 +191,29 @@ export class DurableWorker {
     }
   }
 
-  private async handleMessage(
+  private getExecutionDispatch(
     message: QueueMessage,
-  ): Promise<ExecutionDispatchResult> {
+  ): { executionId: string; workflowAdmissionRetry?: number } | null {
     if (
       message.type !== "execute" &&
       message.type !== "resume" &&
       message.type !== "schedule"
     ) {
-      durableExecutionInvariantError.throw({
-        message: `Durable worker received unsupported message type '${String(message.type)}' for message '${message.id}'.`,
-      });
+      return null;
     }
 
-    const executionId = this.requireExecutionId(message);
-    return this.service.processExecution(executionId, {
-      waitForLease: message.reclaimed === true,
-    });
-  }
-
-  private extractExecutionId(payload: unknown): string | null {
-    if (payload && typeof payload === "object") {
-      const value = (payload as { executionId?: unknown }).executionId;
-      return typeof value === "string" ? value : null;
+    const payload = message.payload;
+    if (payload && typeof payload === "object" && "executionId" in payload) {
+      const { executionId } = payload;
+      if (typeof executionId === "string" && executionId.length > 0) {
+        const workflowAdmissionRetry =
+          message.type === "resume" && "workflowAdmissionRetry" in payload
+            ? parseWorkflowAdmissionRetry(payload.workflowAdmissionRetry)
+            : undefined;
+        return { executionId, workflowAdmissionRetry };
+      }
     }
     return null;
-  }
-
-  private requireExecutionId(message: QueueMessage): string {
-    const executionId = this.extractExecutionId(message.payload);
-    if (executionId) {
-      return executionId;
-    }
-
-    return durableExecutionInvariantError.throw({
-      message: `Durable worker received malformed ${message.type} message '${message.id}' without a string executionId.`,
-    });
-  }
-
-  private extractErrorMessage(error: unknown): string {
-    if (error instanceof Error) return error.message;
-    return String(error);
   }
 }
 

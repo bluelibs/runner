@@ -21,7 +21,7 @@ import { normalizeOptionalValidationSchema } from "./normalizeValidationSchema";
 
 export { contextError as ContextError };
 
-let sharedStorage: IAsyncLocalStorage<Map<string, unknown>> | undefined;
+let sharedStorage: IAsyncLocalStorage<Map<symbol, unknown>> | undefined;
 let sharedStoragePlatform: ReturnType<typeof getPlatform> | undefined;
 
 function getStorage() {
@@ -36,26 +36,26 @@ function getStorage() {
   }
 
   if (!platform.hasAsyncLocalStorage()) {
-    return platform.createAsyncLocalStorage<Map<string, unknown>>();
+    return platform.createAsyncLocalStorage<Map<symbol, unknown>>();
   }
 
-  sharedStorage = platform.createAsyncLocalStorage<Map<string, unknown>>();
+  sharedStorage = platform.createAsyncLocalStorage<Map<symbol, unknown>>();
   return sharedStorage;
 }
 
-// The internal storage maps Context identifiers (symbols) to their values.
+// Contexts with the same public id remain distinct within one async call chain.
 export const storage = {
   getStore() {
     return getStorage().getStore();
   },
-  run<R>(store: Map<string, unknown>, callback: () => R): R {
+  run<R>(store: Map<symbol, unknown>, callback: () => R): R {
     return getStorage().run(store, callback);
   },
 };
 
 /** Returns the currently active store or undefined. */
 /* istanbul ignore next */
-export function getCurrentStore(): Map<string, unknown> | undefined {
+export function getCurrentStore(): Map<symbol, unknown> | undefined {
   return storage.getStore();
 }
 /**
@@ -84,6 +84,7 @@ export function defineAsyncContext<T>(
   const resolvedFilePath = filePath ?? getCallerFile();
   const ctxId = def.id;
   assertDefinitionId("Async context", ctxId);
+  const storageKey = Symbol(ctxId);
   const configSchema = normalizeOptionalValidationSchema(def.configSchema, {
     definitionId: ctxId,
     subject: "Async context config",
@@ -92,31 +93,31 @@ export function defineAsyncContext<T>(
   /* istanbul ignore next */
   const use = (): T => {
     const store = getCurrentStore();
-    if (!store || !store.has(ctxId)) {
+    if (!store || !store.has(storageKey)) {
       contextError.throw({
         details: `Context not available for symbol ${ctxId.toString()}`,
       });
     }
     const s = store!;
-    return s.get(ctxId) as T;
+    return s.get(storageKey) as T;
   };
 
   const tryUse = (): T | undefined => {
     const store = getCurrentStore();
-    if (!store || !store.has(ctxId)) {
+    if (!store || !store.has(storageKey)) {
       return undefined;
     }
 
-    return store.get(ctxId) as T;
+    return store.get(storageKey) as T;
   };
 
   const provide = <R>(value: T, fn: () => Promise<R> | R): Promise<R> | R => {
     const currentStore = getCurrentStore();
     const map = currentStore
       ? new Map(currentStore)
-      : new Map<string, unknown>();
+      : new Map<symbol, unknown>();
 
-    map.set(ctxId, value);
+    map.set(storageKey, value);
 
     // storage.run expects () => R, our fn is () => Promise<R> | R which is compatible
     return storage.run(map, fn as () => R);

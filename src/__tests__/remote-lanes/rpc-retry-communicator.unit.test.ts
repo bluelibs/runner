@@ -38,7 +38,7 @@ describe("createRetryingRpcLaneCommunicator", () => {
     expect(eventWithResult).toHaveBeenCalledWith("e", { c: 3 }, options);
   });
 
-  it("allows three total attempts when the policy is omitted", async () => {
+  it("makes one attempt when the policy is omitted", async () => {
     const failure = transportError("TIMEOUT");
     const task = jest.fn(async () => {
       throw failure;
@@ -46,7 +46,7 @@ describe("createRetryingRpcLaneCommunicator", () => {
     const wrapped = createRetryingRpcLaneCommunicator({ task });
 
     await expect(wrapped.task!("t")).rejects.toBe(failure);
-    expect(task).toHaveBeenCalledTimes(3);
+    expect(task).toHaveBeenCalledTimes(1);
   });
 
   it("forwards calls without options", async () => {

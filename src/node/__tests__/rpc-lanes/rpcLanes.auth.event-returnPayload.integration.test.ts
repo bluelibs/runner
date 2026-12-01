@@ -6,9 +6,11 @@ import { r } from "../../../public";
 import { buildEventRequestBody } from "../../../remote-lanes/http/protocol";
 import { run } from "../../../run";
 import { Serializer } from "../../../serializer";
-import { buildRpcLaneAuthHeaders } from "../../rpc-lanes/rpcLanes.auth";
+import {
+  buildRpcLaneAuthHeaders,
+  hashRpcLaneJsonBody,
+} from "../../rpc-lanes/rpcLanes.auth";
 import { rpcLanesResource } from "../../rpc-lanes";
-import { hashRemoteLanePayload } from "../../remote-lanes/laneAuth";
 import {
   createMockRpcLaneCommunicator,
   createServerRpcLaneTopology,
@@ -102,7 +104,7 @@ describe("rpcLanes auth event returnPayload binding", () => {
         target: {
           kind: "rpc-event",
           targetId: servedEventId,
-          payloadHash: hashRemoteLanePayload(fireAndForgetBody),
+          payloadHash: hashRpcLaneJsonBody(fireAndForgetBody),
         },
       })!;
 
@@ -134,7 +136,7 @@ describe("rpcLanes auth event returnPayload binding", () => {
         target: {
           kind: "rpc-event",
           targetId: servedEventId,
-          payloadHash: hashRemoteLanePayload(resultBody),
+          payloadHash: hashRpcLaneJsonBody(resultBody),
         },
       })!;
 

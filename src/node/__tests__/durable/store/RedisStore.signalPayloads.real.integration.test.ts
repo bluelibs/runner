@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { RedisStore } from "../../../durable/store/RedisStore";
 import {
   ExecutionStatus,
+  TimerStatus,
+  TimerType,
   type Execution,
   type StepResult,
 } from "../../../durable/core/types";
@@ -67,7 +69,38 @@ function completedStep(stepId: string, result: unknown): StepResult {
       ).toEqual({ state: "completed", payload });
     });
 
+    it("keeps the waiter and journal unchanged after an execution closes", async () => {
+      await store.saveExecution(
+        execution("e1", ExecutionStatus.ContinuedAsNew),
+      );
+      const stepId = "__signal:paid";
+      await store.saveStepResult(
+        completedStep(stepId, { state: "waiting", signalId: "paid" }),
+      );
+      await store.upsertSignalWaiter({
+        executionId: "e1",
+        signalId: "paid",
+        stepId,
+        sortKey: "a",
+      });
+
+      await expect(
+        store.commitSignalDelivery({
+          executionId: "e1",
+          signalId: "paid",
+          stepId,
+          stepResult: completedStep(stepId, { state: "completed", payload }),
+          signalRecord: record("post-close"),
+        }),
+      ).resolves.toBe(false);
+      expect(await store.getSignalState("e1", "paid")).toBeNull();
+      expect((await store.peekNextSignalWaiter("e1", "paid"))?.stepId).toBe(
+        stepId,
+      );
+    });
+
     it("keeps delivered payloads exact across delivery and continuation", async () => {
+      await store.saveExecution(execution("e1", ExecutionStatus.Running));
       await store.saveStepResult(
         completedStep("__signal:paid", { state: "waiting", signalId: "paid" }),
       );
@@ -77,7 +110,21 @@ function completedStep(stepId: string, result: unknown): StepResult {
         stepId: "__signal:paid",
         sortKey: "a",
       });
-      await store.commitSignalDelivery({
+      const timeout = {
+        id: "signal-timeout",
+        executionId: "e1",
+        type: TimerType.SignalTimeout,
+        fireAt: new Date(0),
+        status: TimerStatus.Pending,
+      };
+      const wakeup = {
+        ...timeout,
+        id: "signal_resume:e1:__signal:paid",
+        type: TimerType.Retry,
+      };
+      await store.createTimer(timeout);
+      expect(await store.getExecutionTimers("e1")).toEqual([timeout]);
+      const delivery = {
         executionId: "e1",
         signalId: "paid",
         stepId: "__signal:paid",
@@ -86,12 +133,20 @@ function completedStep(stepId: string, result: unknown): StepResult {
           payload,
         }),
         signalRecord: record("r1"),
-      });
+        timerId: timeout.id,
+      };
+      await expect(
+        store.commitSignalDeliveryAndWake(delivery, wakeup),
+      ).resolves.toBe(true);
+      await expect(
+        store.commitSignalDeliveryAndWake(delivery, { ...wakeup, id: "stale" }),
+      ).resolves.toBe(false);
+      expect(await store.getExecutionTimers("e1")).toEqual([wakeup]);
+      expect(await store.getReadyTimers(new Date(0))).toEqual([wakeup]);
       expect(
         (await store.getStepResult("e1", "__signal:paid"))?.result,
       ).toEqual({ state: "completed", payload });
 
-      await store.saveExecution(execution("e1", ExecutionStatus.Running));
       await store.bufferSignalRecord("e1", "paid", record("r2"));
       await store.createContinuedExecution({
         priorExecution: {

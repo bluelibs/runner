@@ -202,7 +202,18 @@ export const createTaskHandler = (deps: TaskHandlerDeps) => {
           },
         );
 
-      if (isMultipart(contentType)) {
+      const multipartRequest = isMultipart(contentType);
+      const rawRequest = /^application\/octet-stream(?:;|$)/i.test(contentType);
+      if (multipartRequest || rawRequest) {
+        const bodyAuthError = await authorizeTaskBody(req, policyTaskId);
+        if (bodyAuthError) {
+          applyCorsActual(req, res, cors);
+          respondJson(res, bodyAuthError, serializer);
+          return;
+        }
+      }
+
+      if (multipartRequest) {
         const multipart = await parseMultipartInput(
           req,
           controller.signal,
@@ -216,15 +227,6 @@ export const createTaskHandler = (deps: TaskHandlerDeps) => {
             sanitizeErrorResponse(multipart.response),
             serializer,
           );
-          return;
-        }
-        // The multipart body is re-encoded and cannot be hashed byte-for-byte;
-        // an empty bodyText still binds the async context header into the hash
-        // and rejects JSON-body tokens replayed against streaming endpoints.
-        const bodyAuthError = await authorizeTaskBody(req, policyTaskId, "");
-        if (bodyAuthError) {
-          applyCorsActual(req, res, cors);
-          respondJson(res, bodyAuthError, serializer);
           return;
         }
         const finalizePromise = multipart.finalize;
@@ -261,15 +263,7 @@ export const createTaskHandler = (deps: TaskHandlerDeps) => {
 
       // Raw-body streaming mode: when content-type is application/octet-stream
       // we do not pre-consume the request body and allow task to read from context.req
-      if (/^application\/octet-stream(?:;|$)/i.test(contentType)) {
-        // Streamed raw body: no readable bytes to hash. Empty bodyText keeps
-        // the async context header bound and blocks JSON-token replay.
-        const bodyAuthError = await authorizeTaskBody(req, policyTaskId, "");
-        if (bodyAuthError) {
-          applyCorsActual(req, res, cors);
-          respondJson(res, bodyAuthError, serializer);
-          return;
-        }
+      if (rawRequest) {
         const result = await runWithContext(() =>
           taskRunner.run(storeTask.task, undefined, {
             source: exposureSource,
@@ -285,6 +279,7 @@ export const createTaskHandler = (deps: TaskHandlerDeps) => {
         controller.signal,
         serializer,
         limits?.json?.maxSize,
+        (bodyText) => authorizeTaskBody(req, policyTaskId, bodyText),
       );
       if (!body.ok) {
         applyCorsActual(req, res, cors);
@@ -292,18 +287,6 @@ export const createTaskHandler = (deps: TaskHandlerDeps) => {
         return;
       }
       const payload = resolveJsonTaskPayload(body.value);
-      // Hash the exact received bytes: re-serializing the parsed payload breaks
-      // round-trip fidelity (large integers, escape styles, non-JS clients).
-      const bodyAuthError = await authorizeTaskBody(
-        req,
-        policyTaskId,
-        body.rawText,
-      );
-      if (bodyAuthError) {
-        applyCorsActual(req, res, cors);
-        respondJson(res, bodyAuthError, serializer);
-        return;
-      }
       const result = await runWithContext(() =>
         taskRunner.run(storeTask.task, payload, {
           source: exposureSource,

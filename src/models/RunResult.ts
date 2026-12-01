@@ -434,8 +434,8 @@ export class RunResult<V> implements IInspectableRuntime<V> {
     }
 
     return this.eventManager.emit(event, payload, {
-      source: runtimeApiSource,
       ...(options ?? {}),
+      source: runtimeApiSource,
     });
   }) as {
     <P>(

@@ -159,8 +159,8 @@ export interface IDurableContext extends IDurableStateContext {
    * Suspend until an external signal is delivered via DurableService.signal().
    * Accepted live-execution signals are retained at the execution level, while
    * consumed waits are memoized as durable steps under `__signal:<signalId>[:index]`.
-   * Unawaited signals are queued per signal type and consumed in FIFO order.
-   * Repeated payloads remain separate queued deliveries.
+   * New signals require a registered matching waiter. Legacy buffered signals
+   * are still consumed in FIFO order.
    * Use options.stepId to provide a stable identifier for replay safety.
    */
   waitForSignal<TPayload>(

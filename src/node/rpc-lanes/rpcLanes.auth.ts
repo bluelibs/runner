@@ -2,7 +2,6 @@ import type { IncomingMessage } from "http";
 import type { IRpcLaneDefinition, RemoteLaneBindingAuth } from "../../defs";
 import { jsonErrorResponse } from "../exposure/httpResponse";
 import type { JsonResponse } from "../exposure/types";
-import { readContextHeader } from "../exposure/handlers/contextWrapper";
 import type { RpcLanesResourceConfig } from "./types";
 import {
   assertRemoteLaneSignerConfigured,
@@ -103,14 +102,33 @@ export function buildRpcLaneAuthHeaders(options: {
   return headers;
 }
 
+/** Hashes the exact JSON body and context header as separate wire values. */
+export function hashRpcLaneJsonBody(
+  bodyText: string,
+  contextHeader?: string,
+  requestId?: string,
+): string {
+  // The domain starts with a byte excluded from JSON text and HTTP headers,
+  // so older, unframed tokens cannot authorize requests in either mode.
+  const bodyLength = Buffer.byteLength(bodyText);
+  if (requestId !== undefined) {
+    const context = contextHeader ?? "";
+    const contextLength = Buffer.byteLength(context);
+    return hashRemoteLanePayload(
+      `\0runner.rpc.json.request\0${bodyLength}:${bodyText}${contextLength}:${context}${requestId}`,
+    );
+  }
+  return hashRemoteLanePayload(
+    `\0runner.rpc.json\0${bodyLength}:${bodyText}${contextHeader ?? ""}`,
+  );
+}
+
 export function authorizeRpcLaneRequest(
   req: IncomingMessage,
   lane: IRpcLaneDefinition,
   bindingAuth: RemoteLaneBindingAuth | undefined,
   target: Pick<RemoteLaneTokenTarget, "kind" | "targetId">,
-  options?: {
-    bodyText?: string;
-  },
+  payloadHash?: string,
 ): JsonResponse | null {
   if (!bindingAuth || bindingAuth.mode === "none") {
     return null;
@@ -129,17 +147,7 @@ export function authorizeRpcLaneRequest(
       requiredCapability: "produce",
       expectedTarget: {
         ...target,
-        // An empty bodyText means the request body was streamed and cannot be
-        // hashed byte-for-byte: the hash then covers only the async context
-        // header, which still rejects JSON-body tokens replayed against
-        // streaming endpoints. Recompute over the exact received bytes: a
-        // rewritten context header must fail the hash.
-        payloadHash:
-          options?.bodyText !== undefined
-            ? hashRemoteLanePayload(
-                options.bodyText + (readContextHeader(req) ?? ""),
-              )
-            : undefined,
+        payloadHash,
       },
     });
     return null;

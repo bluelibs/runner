@@ -30,6 +30,8 @@ export interface RabbitMQWorkflowQueueConfig extends WorkflowQueueOptions {
   messageTtl?: number;
   /** Maximum number of unacknowledged RabbitMQ deliveries for this worker. */
   prefetch?: number;
+  /** Shared signing key (at least 32 bytes) used by all producers and consumers of this queue. */
+  deliverySigningKey?: string;
 }
 
 /** Redis Streams transport settings for the Redis workflow preset. */
@@ -57,6 +59,7 @@ export function createDurableQueue(
   isolation: DurableIsolation,
   logger: Logger,
   redisUrl?: string,
+  unsignedDeliveryMaxAttempts?: number,
 ): IDurableQueue | undefined {
   if (!config || config.enabled === false) return undefined;
   check(
@@ -80,6 +83,8 @@ export function createDurableQueue(
   return new RabbitMQQueue({
     url: config.url,
     prefetch: config.prefetch,
+    deliverySigningKey: config.deliverySigningKey,
+    unsignedDeliveryMaxAttempts,
     queue: {
       name: isolation.queueName,
       quorum: config.quorum,

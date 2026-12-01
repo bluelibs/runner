@@ -414,6 +414,7 @@ Notes:
 - `resources.cache.invalidateKeys(key | key[], options?)` fans out across cache-enabled tasks and deletes matching concrete storage keys.
 - `resources.cache.invalidateRefs(ref | ref[])` fans out across cache-enabled tasks and deletes matching entries.
 - `has()` is optional, but recommended when `undefined` can be a valid cached value.
+- Runner validates external cache hits against native Match result schemas and recomputes rejected entries. With a custom result parser, set `middleware.task.cache.with({ validateCachedResult })` to check the stored output. The predicate may return a boolean or a promise of one. Return `true` to accept the cached value. If no predicate is supplied, the task runs without using the external cache. The built-in in-memory cache keeps its original behavior.
 
 #### Default Usage
 
@@ -558,6 +559,7 @@ Notes:
 - When `prefix` is omitted, Runner generates an isolated per-container namespace.
 - Set an explicit `prefix` when you want multiple Node processes to share the same cache namespace and budget.
 - Redis-backed cache entries are not cleared by `runtime.dispose()`. Persistence is controlled by Redis TTLs, the chosen `prefix`, and your cache limits.
+- Redis cache reference metadata is limited to 64 KiB and 1,024 refs per entry. If an existing shared prefix might contain entries above either limit, switch all cache producers and invalidators to a fresh prefix or clear the old namespace before upgraded instances serve traffic. Oversized legacy reference records cannot confirm invalidation of the old entry.
 
 #### Custom Redis Provider Example
 

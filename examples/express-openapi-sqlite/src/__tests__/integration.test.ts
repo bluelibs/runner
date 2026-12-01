@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { r, run } from "@bluelibs/runner";
 import type { Express } from "express";
 import request from "supertest";
@@ -7,9 +10,25 @@ import { appConfig } from "../app/app.config";
 import { http } from "../app/http";
 import { users } from "../app/users";
 
+function startTestApp(filename: string) {
+  const testApp = r
+    .resource("expressHarness")
+    .register([appConfig, db.with({ filename }), http, users])
+    .build();
+  return run(testApp, { logs: { printThreshold: null } });
+}
+
 describe("Express OpenAPI SQLite Integration", () => {
   let dispose: () => Promise<void>;
   let server: Express;
+  let temporaryDirectory: string;
+  const savedAdminId = process.env.ADMIN_USER_ID;
+  const savedJwtSecret = process.env.JWT_SECRET;
+  const adminUser = {
+    email: "admin@example.com",
+    password: "admin-test-password",
+    name: "Test Administrator",
+  };
 
   // Test user data - email will be randomized for each test
   const testUser = {
@@ -19,29 +38,40 @@ describe("Express OpenAPI SQLite Integration", () => {
   };
 
   beforeAll(async () => {
-    // Start the application
-    const testApp = r
-      .resource("expressHarness")
-      .register([
-        appConfig,
-        db.with({
-          filename: ":memory:",
-          verbose: true,
-        }),
-        http,
-        users,
-      ])
-      .build();
+    delete process.env.ADMIN_USER_ID;
+    delete process.env.JWT_SECRET;
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "runner-express-"));
+    const databasePath = join(temporaryDirectory, "test.db");
+    const provisioningRuntime = await startTestApp(databasePath);
+    try {
+      const provisioned = await request(
+        provisioningRuntime.getResourceValue(expressServerResource).app,
+      )
+        .post("/api/auth/register")
+        .send(adminUser)
+        .expect(200);
+      expect(provisioned.body.success).toBe(true);
+      process.env.ADMIN_USER_ID = provisioned.body.data.user.id;
+    } finally {
+      await provisioningRuntime.dispose();
+    }
 
-    const rr = await run(testApp);
+    const rr = await startTestApp(databasePath);
     dispose = rr.dispose;
     server = rr.getResourceValue(expressServerResource).app;
   });
 
   afterAll(async () => {
-    // Clean up
-    if (dispose) {
-      await dispose();
+    if (savedAdminId === undefined) delete process.env.ADMIN_USER_ID;
+    else process.env.ADMIN_USER_ID = savedAdminId;
+    if (savedJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = savedJwtSecret;
+    try {
+      await dispose?.();
+    } finally {
+      if (temporaryDirectory) {
+        await rm(temporaryDirectory, { recursive: true, force: true });
+      }
     }
   });
 
@@ -66,6 +96,12 @@ describe("Express OpenAPI SQLite Integration", () => {
     const uniqueEmail = `test-${Date.now()}-${Math.random()
       .toString(36)
       .substring(2)}@example.com`;
+
+    it("refuses to start with an administrator ID absent from the database", async () => {
+      await expect(startTestApp(":memory:")).rejects.toThrow(
+        "ADMIN_USER_ID must match an existing user",
+      );
+    });
 
     it("should register a new user", async () => {
       const userData = {
@@ -171,10 +207,32 @@ describe("Express OpenAPI SQLite Integration", () => {
       expect(response.body.error).toMatch(/Invalid|expired|token/);
     });
 
-    it("should get all users with valid token", async () => {
+    it("requires authentication for the user listing", async () => {
+      await request(server).get("/api/users").expect(401);
+    });
+
+    it("denies registered users access to the administrator listing", async () => {
       const response = await request(server)
         .get("/api/users")
         .set("Authorization", `Bearer ${authToken}`)
+        .expect(403);
+
+      expect(response.body).toEqual({
+        success: false,
+        error: "Administrator access required",
+      });
+    });
+
+    it("lists users for the configured administrator", async () => {
+      const login = await request(server)
+        .post("/api/auth/login")
+        .send({ email: adminUser.email, password: adminUser.password })
+        .expect(200);
+      expect(login.body.success).toBe(true);
+
+      const response = await request(server)
+        .get("/api/users")
+        .set("Authorization", `Bearer ${login.body.data.token}`)
         .expect(200);
 
       expect(response.body.success).toBe(true);

@@ -26,11 +26,13 @@ export interface NodeExposureAuthorizationOptions {
     req: IncomingMessage,
     eventId: string,
   ) => Promise<JsonResponse | null> | JsonResponse | null;
+  /** Receives the exact JSON text, or undefined for a streaming request. */
   authorizeTaskBody?: (
     req: IncomingMessage,
     taskId: string,
     bodyText?: string,
   ) => Promise<JsonResponse | null> | JsonResponse | null;
+  /** Receives the exact event JSON text, including an empty body. */
   authorizeEventBody?: (
     req: IncomingMessage,
     eventId: string,

@@ -1,6 +1,8 @@
 import type OpenAI from "openai";
 
 import { buildSystemPrompt } from "./prompt";
+import type { AskRunnerPricing } from "../config/app-config.resource";
+import { invalidQueryError } from "../errors";
 
 export const askRunnerMaxOpenAiOutputTokens = 20_000;
 
@@ -77,4 +79,31 @@ export function buildAskRunnerRequest(
       },
     ],
   };
+}
+
+export function estimateProjectedCostUsd(
+  request: AskRunnerRequestParams,
+  pricing: AskRunnerPricing,
+): number {
+  // Byte-level tokenization can use one token per byte. Allow extra tokens
+  // for the provider's framing of the two text messages.
+  const inputTokens = request.input.reduce(
+    (total, message) => total + Buffer.byteLength(message.content[0].text),
+    256,
+  );
+  if (
+    pricing.maxRatedPromptTokens !== undefined &&
+    inputTokens > pricing.maxRatedPromptTokens
+  ) {
+    throw invalidQueryError.new({
+      message: "The prompt exceeds the configured pricing tier's input limit.",
+    });
+  }
+  const inputCostUsd =
+    (inputTokens * Math.max(pricing.inputPer1M, pricing.cachedInputPer1M)) /
+    1_000_000;
+  const outputCostUsd =
+    (request.max_output_tokens * pricing.outputPer1M) / 1_000_000;
+  const precision = 100_000_000;
+  return Math.ceil((inputCostUsd + outputCostUsd) * precision) / precision;
 }

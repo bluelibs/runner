@@ -142,7 +142,7 @@ export const authMiddleware = r.middleware
 | POST   | `/api/auth/register` | Register new user | No            |
 | POST   | `/api/auth/login`    | User login        | No            |
 | GET    | `/api/auth/profile`  | Get user profile  | Yes           |
-| GET    | `/api/users`         | Get all users     | Yes           |
+| GET    | `/api/users`         | Get all users     | Administrator |
 
 ## Key Components
 
@@ -185,8 +185,9 @@ export const authMiddleware = r.middleware
 
 ## Environment Variables
 
-- `JWT_SECRET`: Secret key for JWT tokens (defaults to 'your-secret-key')
-- `PORT` The port used by express to open the HTTP Server
+- `JWT_SECRET` sets the JWT signing key. Production requires a private key. Generate one with `openssl rand -hex 32`. Outside production, omitting it generates a key for the current runtime, so restarting invalidates previous tokens.
+- `ADMIN_USER_ID` grants listing access to a single existing account. First start the app with this setting unset and register an account you control. Verify its ID in the database, then set the ID and restart. Startup rejects an ID absent from the database. If the setting is omitted, no authenticated account can list users.
+- `PORT` controls the port used by the Express HTTP server.
 
 ## Database
 

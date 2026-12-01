@@ -40,6 +40,7 @@ const rpcLanesResourceConfigPattern = Match.ObjectIncluding({
         communicator: communicatorResourcePattern,
         allowAsyncContext: Match.Optional(Boolean),
         auth: Match.Optional(remoteLaneBindingAuthPattern),
+        replayProtection: Match.Optional(Boolean),
         retry: Match.Optional(rpcLaneRetryPolicyPattern),
       }),
     ),
@@ -49,6 +50,7 @@ const rpcLanesResourceConfigPattern = Match.ObjectIncluding({
   exposure: Match.Optional(
     Match.ObjectIncluding({
       http: Match.Optional(Match.ObjectIncluding({})),
+      requestReceiptStore: Match.Optional(Match.Where(isResource)),
     }),
   ),
 });

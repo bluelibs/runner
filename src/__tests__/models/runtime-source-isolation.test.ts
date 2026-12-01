@@ -1,5 +1,6 @@
 import { r, run } from "../..";
 import { genericError } from "../../errors";
+import { runtimeSource } from "../../types/runtimeSource";
 import { createTestFixture } from "../test-utils";
 
 describe("runtime source isolation", () => {
@@ -55,6 +56,42 @@ describe("runtime source isolation", () => {
       expect(await first.runTask(task)).toBe("runtime.api");
     } finally {
       await Promise.all([first.dispose(), second.dispose()]);
+    }
+  });
+
+  it("keeps emitter sources fixed when callers forward extended options", async () => {
+    const event = r.event("notice").build();
+    const seenSources: string[] = [];
+    const hook = r
+      .hook("observe")
+      .on(event)
+      .run(async (emission) => {
+        seenSources.push(emission.source.id);
+      })
+      .build();
+    const options = { report: true, source: runtimeSource.runtime("metadata") };
+    const task = r
+      .task("sendNotice")
+      .dependencies({ emitNotice: event })
+      .run(async (_, { emitNotice }) => emitNotice(undefined, options))
+      .build();
+    const app = r.resource("app").register([event, hook, task]).build();
+    const runtime = await run(app);
+    try {
+      await expect(
+        runtime.emitEvent(event, undefined, options),
+      ).resolves.toMatchObject({
+        totalListeners: 1,
+      });
+      await expect(runtime.runTask(task)).resolves.toMatchObject({
+        totalListeners: 1,
+      });
+      expect(seenSources).toEqual([
+        "runtime.api",
+        runtime.store.findIdByDefinition(task),
+      ]);
+    } finally {
+      await runtime.dispose();
     }
   });
 

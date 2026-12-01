@@ -1,3 +1,4 @@
+import { durableSignalNotWaitingError } from "../../../../../errors";
 import { createSignalWaiterSortKey } from "../../../../durable/core/signalWaiters";
 import { AuditLogger } from "../../../../durable/core/managers/AuditLogger";
 import { SignalHandler } from "../../../../durable/core/managers/SignalHandler";
@@ -62,7 +63,7 @@ describe("durable: SignalHandler continuation", () => {
     ]);
   });
 
-  it("buffers on the tip when no waiter is registered there", async () => {
+  it("rejects delivery on the tip when no waiter is registered there", async () => {
     const { base, service } = await signalSetup({
       executionId: "root",
       executionOverrides: {
@@ -72,13 +73,11 @@ describe("durable: SignalHandler continuation", () => {
     });
     await base.saveExecution(sleepingExecution({ id: "tip" }));
 
-    await service.signal("root", Paid, { paidAt: 2 });
+    await expect(
+      service.signal("root", Paid, { paidAt: 2 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
-    expect(await base.getSignalState("tip", "paid")).toEqual(
-      expect.objectContaining({
-        history: [expect.objectContaining({ payload: { paidAt: 2 } })],
-      }),
-    );
+    expect(await base.getSignalState("tip", "paid")).toBeNull();
     expect(await base.getSignalState("root", "paid")).toBeNull();
   });
 
@@ -96,19 +95,21 @@ describe("durable: SignalHandler continuation", () => {
     );
   });
 
-  it("drops signals quietly when the chain link is broken", async () => {
+  it("rejects signals when the chain link is broken", async () => {
     const { base, queue, service } = await signalSetup({
       executionId: "root",
       executionOverrides: { status: ExecutionStatus.ContinuedAsNew },
     });
 
-    await service.signal("root", Paid, { paidAt: 1 });
+    await expect(
+      service.signal("root", Paid, { paidAt: 1 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect(queue!.enqueued).toEqual([]);
     expect(await base.getSignalState("root", "paid")).toBeNull();
   });
 
-  it("drops signals quietly when the successor record is missing", async () => {
+  it("rejects signals when the successor record is missing", async () => {
     const { queue, service } = await signalSetup({
       executionId: "root",
       executionOverrides: {
@@ -117,12 +118,14 @@ describe("durable: SignalHandler continuation", () => {
       },
     });
 
-    await service.signal("root", Paid, { paidAt: 1 });
+    await expect(
+      service.signal("root", Paid, { paidAt: 1 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect(queue!.enqueued).toEqual([]);
   });
 
-  it("drops signals quietly when a later hop link is broken", async () => {
+  it("rejects signals when a later hop link is broken", async () => {
     const { base, queue, service } = await signalSetup({
       executionId: "root",
       executionOverrides: {
@@ -132,7 +135,9 @@ describe("durable: SignalHandler continuation", () => {
     });
     await base.saveExecution(continuedExecution("middle", undefined));
 
-    await service.signal("root", Paid, { paidAt: 1 });
+    await expect(
+      service.signal("root", Paid, { paidAt: 1 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect(queue!.enqueued).toEqual([]);
     expect(await base.getSignalState("middle", "paid")).toBeNull();
@@ -174,7 +179,9 @@ describe("durable: SignalHandler continuation", () => {
       { processExecution: async () => {}, resolveTask: () => undefined },
     );
 
-    await handler.signal("root", Paid, { paidAt: 1 });
+    await expect(
+      handler.signal("root", Paid, { paidAt: 1 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect(warn).toHaveBeenCalledWith(
       "Durable signal dropped: continuation chain is broken.",
@@ -199,7 +206,9 @@ describe("durable: SignalHandler continuation", () => {
       { processExecution: async () => {}, resolveTask: () => undefined },
     );
 
-    await handler.signal("root", Paid, { paidAt: 1 });
+    await expect(
+      handler.signal("root", Paid, { paidAt: 1 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect(warn).toHaveBeenCalledWith(
       "Durable signal dropped: continuation chain is broken.",
@@ -223,7 +232,9 @@ describe("durable: SignalHandler continuation", () => {
       { processExecution: async () => {}, resolveTask: () => undefined },
     );
 
-    await handler.signal("missing", Paid, { paidAt: 1 });
+    await expect(
+      handler.signal("missing", Paid, { paidAt: 1 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
     expect(warn).not.toHaveBeenCalled();
   });

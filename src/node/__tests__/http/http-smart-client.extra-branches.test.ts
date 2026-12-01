@@ -284,71 +284,50 @@ describe("createHttpSmartClient - extra branches", () => {
     expect(reqSpy).toHaveBeenCalled();
   });
 
-  it("octet error responses resume the response stream before rejecting", async () => {
-    const resumeSpy = jest.fn();
-    jest.spyOn(http, "request").mockImplementation((_opts: any, cb: any) => {
-      const res = new Readable({ read() {} }) as Readable & {
-        statusCode?: number;
-        statusMessage?: string;
-        resume: () => void;
-      };
-      res.statusCode = 503;
-      res.statusMessage = "Service Unavailable";
-      res.resume = resumeSpy;
-      cb(asIncoming(res, { "content-type": "text/plain" }));
-      const sink = new Writable({
-        write(_c, _e, n) {
-          n();
-        },
-        final(n) {
-          n();
-        },
-      }) as any;
-      sink.on = (_: any, __: any) => sink;
-      sink.setTimeout = () => sink;
-      sink.destroy = () => undefined;
-      return sink;
-    }) as any;
+  it.each([
+    ["octet-stream", Readable.from("hi")],
+    [
+      "multipart",
+      { file: createNodeFile({ name: "x" }, { buffer: Buffer.from([1]) }) },
+    ],
+  ])(
+    "closes a non-JSON %s response with HTTP error status without reading it",
+    async (_requestMode, input) => {
+      const read = jest.fn();
+      const response = Object.assign(new Readable({ read }), {
+        statusCode: 503,
+        statusMessage: "Service Unavailable",
+      });
+      jest
+        .spyOn(http, "request")
+        .mockImplementation((_options: unknown, accept: unknown) => {
+          const receive = accept as (message: http.IncomingMessage) => void;
+          receive(
+            asIncoming(response, {
+              "content-type": "text/plain",
+              "retry-after": "2",
+            }),
+          );
+          const request = new Writable({
+            write(_chunk, _encoding, done) {
+              done();
+            },
+          });
+          return request as unknown as http.ClientRequest;
+        });
 
-    const client = createHttpSmartClient({
-      baseUrl,
-      serializer: new Serializer(),
-    });
+      const client = createHttpSmartClient({
+        baseUrl,
+        serializer: new Serializer(),
+      });
 
-    await expect(
-      client.task("duplex", Readable.from("hi")),
-    ).rejects.toMatchObject({ code: "HTTP_ERROR", httpCode: 503 });
-    expect(resumeSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("octet error responses reject even when response stream has no resume()", async () => {
-    jest.spyOn(http, "request").mockImplementation((_opts: any, cb: any) => {
-      const res = new Readable({ read() {} }) as any;
-      res.statusCode = 500;
-      res.statusMessage = "Internal Server Error";
-      res.resume = undefined;
-      cb(asIncoming(res, { "content-type": "text/plain" }));
-      const sink = new Writable({
-        write(_c, _e, n) {
-          n();
-        },
-        final(n) {
-          n();
-        },
-      }) as any;
-      sink.on = (_: any, __: any) => sink;
-      sink.setTimeout = () => sink;
-      sink.destroy = () => undefined;
-      return sink;
-    }) as any;
-
-    const client = createHttpSmartClient({
-      baseUrl,
-      serializer: new Serializer(),
-    });
-
-    await expect(
-      client.task("duplex", Readable.from("hi")),
-    ).rejects.toMatchObject({ code: "HTTP_ERROR", httpCode: 500 });
-  });
+      await expect(client.task("upload", input)).rejects.toMatchObject({
+        code: "HTTP_ERROR",
+        httpCode: 503,
+        retryAfterMs: 2000,
+      });
+      expect(response.destroyed).toBe(true);
+      expect(read).not.toHaveBeenCalled();
+    },
+  );
 });

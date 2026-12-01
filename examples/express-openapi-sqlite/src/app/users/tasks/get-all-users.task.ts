@@ -5,6 +5,10 @@ import { httpRoute } from "../../http/tags/http.tag";
 import { UserContext } from "../contexts/user.context";
 import { ApiResponse } from "../../http/types";
 import { User, UserSchema } from "../types";
+import {
+  administratorRequiredError,
+  unauthorizedError,
+} from "../errors/auth.error";
 
 const usersResponseSchema = Match.compile({
   success: Boolean,
@@ -28,10 +32,15 @@ export const getAllUsersTask = r
     }),
   ])
   .run(async (_, { userService }): Promise<ApiResponse<User[]>> => {
-    try {
-      // In a real app, you might check for admin role here
-      const userSession = UserContext.use();
+    const user = UserContext.tryUse();
+    if (!user) {
+      throw unauthorizedError.new({ message: "Authentication required" });
+    }
+    if (user.id !== userService.adminUserId) {
+      throw administratorRequiredError.new();
+    }
 
+    try {
       const users = await userService.getAllUsers();
 
       return {

@@ -24,6 +24,7 @@ import {
 } from "../../serializer/deserializer";
 import { serializeValue } from "../../serializer/graph-serializer";
 import { TypeRegistry } from "../../serializer/type-registry";
+import { TypedPayloadBudget } from "../../serializer/deserialization-limits";
 import type {
   DeserializationContext,
   SerializedNode,
@@ -34,6 +35,7 @@ describe("GraphSerializer coverage", () => {
   const deserializerOptions = (): DeserializerOptions => ({
     maxDepth: 1000,
     unsafeKeys: DEFAULT_UNSAFE_KEYS,
+    typedPayloadBudget: new TypedPayloadBudget(Infinity, Infinity),
     typeRegistry: new TypeRegistry({
       allowedTypes: null,
       regExpValidator: { maxPatternLength: 1024, allowUnsafe: false },

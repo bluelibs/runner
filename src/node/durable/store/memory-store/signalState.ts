@@ -64,9 +64,8 @@ function assertSignalQueueCapacity(
   executionId: string,
   signalId: string,
   queuedLength: number,
-  incomingCount = 1,
 ): void {
-  if (queuedLength + incomingCount > MAX_QUEUED_SIGNALS_PER_KEY) {
+  if (queuedLength >= MAX_QUEUED_SIGNALS_PER_KEY) {
     return durableSignalBacklogExceededError.throw({
       executionId,
       signalId,
@@ -133,8 +132,7 @@ export async function enqueueQueuedSignalRecord(
  * Hands every queued signal backlog of a continued run to its successor.
  * Synchronous on purpose: callers run it inside the same critical section
  * as the continue-as-new commit, so no buffer can land on the prior run
- * between the close and the hand-off. Capacity is checked for every key
- * before anything moves, so an overflow leaves both runs untouched.
+ * between the close and the hand-off. Legacy payloads were already accepted.
  */
 export function transferQueuedSignalBacklog(
   runtime: MemoryStoreRuntime,
@@ -146,23 +144,12 @@ export function transferQueuedSignalBacklog(
   ).filter((signalState) => signalState.queued.length > 0);
 
   for (const backlog of backlogs) {
-    const targetLength =
-      runtime.signalStates.get(toExecutionId)?.get(backlog.signalId)?.queued
-        .length ?? 0;
-    assertSignalQueueCapacity(
-      toExecutionId,
-      backlog.signalId,
-      targetLength,
-      backlog.queued.length,
-    );
-  }
-
-  for (const backlog of backlogs) {
-    getOrCreateSignalState(
+    const target = getOrCreateSignalState(
       runtime,
       toExecutionId,
       backlog.signalId,
-    ).queued.push(...backlog.queued);
+    );
+    target.queued = target.queued.concat(backlog.queued);
     backlog.queued = [];
   }
 }

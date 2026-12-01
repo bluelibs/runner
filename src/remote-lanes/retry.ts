@@ -11,7 +11,7 @@ import { RemoteLaneTransportError } from "./http/protocol";
 /**
  * Default total attempts per lane-routed call, including the first attempt.
  */
-export const DEFAULT_RPC_LANE_MAX_ATTEMPTS = 3;
+export const DEFAULT_RPC_LANE_MAX_ATTEMPTS = 1;
 
 /** Transport error codes retried without inspecting the HTTP status. */
 const RETRYABLE_TRANSPORT_CODES = new Set([
@@ -21,20 +21,18 @@ const RETRYABLE_TRANSPORT_CODES = new Set([
 ]);
 
 /**
- * HTTP statuses worth another attempt: timeouts, rate limits, and gateway
- * failures where the app plausibly never ran. Plain 500s are excluded: like
- * envelope domain errors, they mean the server executed and answered.
+ * HTTP statuses that may recover on another attempt: timeouts, rate limits,
+ * and gateway failures. Any of them could arrive after a remote side effect.
  */
 const RETRYABLE_HTTP_CODES = new Set([408, 429, 502, 503, 504]);
 
 /**
- * Default classifier for RPC-lane transport retries.
+ * Default classifier when RPC-lane transport retries are configured.
  *
- * Retries only failures without a definitive server answer: connection
- * failures, timeouts, and overload/gateway statuses. Typed domain errors
- * (which carry an error `id`), other 4xx/5xx statuses, malformed responses,
- * and caller aborts are never retried — those need domain knowledge or cannot
- * succeed by repeating the same call.
+ * Classifies connection failures, timeouts, and overload/gateway statuses.
+ * The transport cannot determine whether a remote side effect occurred.
+ * Typed domain errors (which carry an error `id`), other HTTP error statuses,
+ * malformed responses, and caller aborts require a separate caller policy.
  *
  * Custom communicators participate by throwing `RemoteLaneTransportError`.
  *
@@ -136,7 +134,8 @@ export function getRpcLaneRetryPolicyViolation(
  * single-use inputs.
  *
  * @param communicator The transport adapter to wrap.
- * @param policy Retry policy; omit for three total attempts. Use maxAttempts: 1 for effects unsafe to repeat.
+ * @param policy Retry policy. Opt in to multiple attempts only for idempotent
+ * or deduplicated calls.
  * @returns Communicator with identical methods plus retry behavior.
  */
 export function createRetryingRpcLaneCommunicator(

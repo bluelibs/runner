@@ -1,3 +1,4 @@
+import { hashRpcLaneJsonBody } from "../../rpc-lanes/rpcLanes.auth";
 import { Readable } from "stream";
 import { buildEventRequestBody } from "../../../remote-lanes/http/protocol";
 import { Serializer } from "../../../serializer";
@@ -15,7 +16,7 @@ describe("rpc-lanes network re-encoded bodies", () => {
     jest.restoreAllMocks();
   });
 
-  it("hashes an empty body for Readable task input", async () => {
+  it("rejects JWT-authenticated Readable task input before sending", async () => {
     const communicator = {
       task: jest.fn(async () => "ok"),
     };
@@ -59,16 +60,12 @@ describe("rpc-lanes network re-encoded bodies", () => {
     };
 
     applyNetworkModeRouting(context as never);
-    await taskEntry.task.run(pipeableBody());
-
-    expect(issueSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        target: expect.objectContaining({
-          payloadHash: laneAuth.hashRemoteLanePayload(""),
-        }),
-      }),
+    await expect(taskEntry.task.run(pipeableBody())).rejects.toThrow(
+      "JWT-authenticated RPC tasks require a JSON request body",
     );
-    expect(communicator.task).toHaveBeenCalledTimes(1);
+
+    expect(issueSpy).not.toHaveBeenCalled();
+    expect(communicator.task).not.toHaveBeenCalled();
   });
 
   it("signs the serialized JSON body for eventWithResult payloads", async () => {
@@ -124,7 +121,7 @@ describe("rpc-lanes network re-encoded bodies", () => {
     expect(issueSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         target: expect.objectContaining({
-          payloadHash: laneAuth.hashRemoteLanePayload(
+          payloadHash: hashRpcLaneJsonBody(
             serializer.stringify(
               buildEventRequestBody(data, { returnPayload: true }),
             ),
@@ -187,7 +184,7 @@ describe("rpc-lanes network re-encoded bodies", () => {
     expect(issueSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         target: expect.objectContaining({
-          payloadHash: laneAuth.hashRemoteLanePayload(
+          payloadHash: hashRpcLaneJsonBody(
             serializer.stringify(buildEventRequestBody(data)),
           ),
         }),

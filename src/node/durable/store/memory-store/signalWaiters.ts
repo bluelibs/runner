@@ -1,10 +1,11 @@
-import type {
-  DurableSignalRecord,
-  DurableSignalWaiter,
-  StepResult,
+import {
+  isExecutionTerminal,
+  type DurableSignalWaiter,
+  type Timer,
 } from "../../core/types";
+import type { SignalDeliveryCommit } from "../../core/interfaces/store";
 import { parseSignalState } from "../../core/utils";
-import { cloneSignalRecord, cloneSignalWaiter } from "./shared";
+import { cloneSignalRecord, cloneSignalWaiter, cloneTimer } from "./shared";
 import type { MemoryStoreRuntime } from "./runtime";
 import { setStepResult } from "./executionViews";
 import { getOrCreateSignalState } from "./signalState";
@@ -114,16 +115,15 @@ export async function peekNextSignalWaiter(
 
 export async function commitSignalDelivery(
   runtime: MemoryStoreRuntime,
-  params: {
-    executionId: string;
-    signalId: string;
-    stepId: string;
-    stepResult: StepResult;
-    signalRecord: DurableSignalRecord;
-    timerId?: string;
-  },
+  params: SignalDeliveryCommit,
+  resumeTimer?: Timer,
 ): Promise<boolean> {
   return await runtime.withSignalStateMutation(() => {
+    const execution = runtime.executions.get(params.executionId);
+    if (!execution || isExecutionTerminal(execution.status)) {
+      return { result: false, changed: false };
+    }
+
     const currentStep = runtime.stepResults
       .get(params.executionId)
       ?.get(params.stepId);
@@ -162,6 +162,9 @@ export async function commitSignalDelivery(
 
     if (params.timerId) {
       runtime.timers.delete(params.timerId);
+    }
+    if (resumeTimer) {
+      runtime.timers.set(resumeTimer.id, cloneTimer(resumeTimer));
     }
 
     return { result: true, changed: true };

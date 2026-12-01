@@ -23,6 +23,7 @@ import type {
   IDurableStore,
   ListExecutionsOptions,
   ScheduleUpdate,
+  SignalDeliveryCommit,
 } from "../core/interfaces/store";
 import type { DurableAuditEntry } from "../core/audit";
 import {
@@ -401,15 +402,19 @@ export class RedisStore implements IDurableStore {
     );
   }
 
-  async commitSignalDelivery(params: {
-    executionId: string;
-    signalId: string;
-    stepId: string;
-    stepResult: StepResult;
-    signalRecord: DurableSignalRecord;
-    timerId?: string;
-  }): Promise<boolean> {
-    return await signalWaiterOps.commitSignalDelivery(this.runtime, params);
+  async commitSignalDelivery(params: SignalDeliveryCommit): Promise<boolean> {
+    return signalWaiterOps.commitSignalDelivery(this.runtime, params);
+  }
+
+  async commitSignalDeliveryAndWake(
+    params: SignalDeliveryCommit,
+    resumeTimer: Timer,
+  ): Promise<boolean> {
+    return signalWaiterOps.commitSignalDelivery(
+      this.runtime,
+      params,
+      resumeTimer,
+    );
   }
 
   async takeNextSignalWaiter(

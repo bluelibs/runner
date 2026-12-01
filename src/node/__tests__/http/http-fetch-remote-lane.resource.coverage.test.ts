@@ -24,7 +24,7 @@ describe("httpFetchRemoteLane & createExposureFetch - additional coverage", () =
       });
       // Respond with serializer format
       return {
-        text: async () => serializer.stringify({ ok: true, result: 7 }),
+        body: new Response(serializer.stringify({ ok: true, result: 7 })).body,
       } as any;
     };
 
@@ -78,7 +78,8 @@ describe("httpFetchRemoteLane & createExposureFetch - additional coverage", () =
     const fetchMock = jest.fn(async (_url: unknown, init?: RequestInit) => {
       expect(init?.signal).toBe(controller.signal);
       return {
-        text: async () => serializer.stringify({ ok: true, result: "ok" }),
+        body: new Response(serializer.stringify({ ok: true, result: "ok" }))
+          .body,
       } as any;
     });
 
@@ -105,7 +106,7 @@ describe("httpFetchRemoteLane & createExposureFetch - additional coverage", () =
 
   it("treats empty response body as error with default messages (task/event)", async () => {
     const emptyBodyFetch = async (_url: any, _init?: any) =>
-      ({ text: async () => "" }) as any;
+      ({ body: new Response("").body }) as any;
     const client = createExposureFetch({
       baseUrl: "http://example.test/__runner",
       fetchImpl: emptyBodyFetch as any,
@@ -123,7 +124,8 @@ describe("httpFetchRemoteLane & createExposureFetch - additional coverage", () =
     expect(() =>
       createExposureFetch({
         baseUrl: "" as any,
-        fetchImpl: (async () => ({ text: async () => "{}" }) as any) as any,
+        fetchImpl: (async () =>
+          ({ body: new Response("{}").body }) as any) as any,
         serializer,
       }),
     ).toThrow(/requires baseUrl/i);
@@ -149,7 +151,8 @@ describe("httpFetchRemoteLane & createExposureFetch - additional coverage", () =
         data: { x: 1 },
       },
     });
-    const fetchMock = async () => ({ text: async () => envelope }) as any;
+    const fetchMock = async () =>
+      ({ body: new Response(envelope).body }) as any;
     const client = createExposureFetch({
       baseUrl: "http://example.test/__runner",
       fetchImpl: fetchMock as any,

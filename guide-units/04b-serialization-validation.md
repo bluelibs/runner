@@ -79,9 +79,13 @@ const viaParse = serializer.parse(payload, {
 
 ### Safety for Untrusted Payloads
 
-The default `symbolPolicy` is `allow-all` for compatibility with existing payloads.
-When deserializing untrusted data, explicitly choose `well-known-only` or `disabled`
-and restrict which types can be reconstructed:
+The default `symbolPolicy` is `well-known-only`. Use `disabled` to reject all
+symbols and `allowedTypes` to restrict the types a boundary restores.
+
+The serializer bounds JSON input to 16 MiB, checks collection structure and
+typed hydration against a 1,000,000-unit limit, and accepts BigInts with up to
+16,384 decimal digits by default. Keep these limits aligned with the payloads
+you accept at each boundary.
 
 ```typescript
 import { Serializer } from "@bluelibs/runner";
@@ -90,10 +94,16 @@ const serializer = new Serializer({
   symbolPolicy: "well-known-only",
   allowedTypes: ["Date", "RegExp", "Map", "Set", "Uint8Array", "BigInt"],
   maxDepth: 64,
+  maxPayloadBytes: 512 * 1024,
   maxRegExpPatternLength: 2000,
   allowUnsafeRegExp: false,
 });
 ```
+
+For existing trusted records containing global symbols, set
+`symbolPolicy: "allow-all"` on the readers of those records. Use
+`maxPayloadBytes`, `maxPayloadEntries`, and `maxBigIntDigits` to adjust the
+reader limits for trusted workloads that legitimately exceed the defaults.
 
 ### Serializer Resources in Runner
 

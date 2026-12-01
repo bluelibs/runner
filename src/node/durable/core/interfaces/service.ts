@@ -18,7 +18,11 @@ import type { DurableTimerConfig } from "./timers";
 
 export type { DurableTimerConfig } from "./timers";
 
+/** Custom executors receive inputs parsed by the task's declared input schema. */
 export interface ITaskExecutor {
+  /** Declare that `run()` applies the task input schema itself, as Runner's task pipeline does. */
+  readonly validatesTaskInput?: true;
+
   run<TInput, TResult>(
     task: ITask<TInput, Promise<TResult>, any, any, any, any>,
     input?: TInput,
@@ -504,11 +508,9 @@ export interface IDurableService {
   removeSchedule(scheduleId: string): Promise<void>;
 
   /**
-   * Deliver a signal payload to a workflow execution.
-   * Missing or terminal executions ignore new signals.
-   * Live executions retain signal history at the execution level and queue
-   * unawaited signals per `signalId` for `waitForSignal()` to consume in FIFO
-   * order before suspending again.
+   * Deliver a payload to an already registered `waitForSignal()` waiter.
+   * Follows continuation links. Throws `durableSignalNotWaitingError` when
+   * the signal cannot be delivered to a waiter, without buffering the payload.
    */
   signal<TPayload>(
     executionId: string,
@@ -517,13 +519,19 @@ export interface IDurableService {
   ): Promise<void>;
 }
 
-/** A delivery that could not complete under an execution lease stays queued. */
+/** A delivery that could not complete under an execution lease stays pending. */
 export type ExecutionDispatchResult = void | "lease-unavailable";
 
-/** Dispatch options for a queue delivery. */
+/** Dispatch options for a queue or timer delivery. */
 export interface ExecutionDispatchOptions {
-  /** Wait for the previous execution lease when the broker redelivers the message. */
+  /** Wait for the current lease before attempting to process this delivery. */
   waitForLease: boolean;
+  /** Leave a future persisted workflow retry to its timer for an advisory dispatch. */
+  respectRetryBackoff?: true;
+  /** Bounded backoff level for a numeric workflow admission retry. */
+  workflowAdmissionRetry?: number;
+  /** Report lease contention without waiting so an existing wake-up stays pending. */
+  reportLeaseUnavailable?: true;
 }
 
 export interface IDurableExecutionProcessor {

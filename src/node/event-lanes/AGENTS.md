@@ -38,8 +38,10 @@ contract; generic event/hook execution stays in the core EventManager.
   exercises serialization/context/auth and hook isolation without network queues.
 - Relay emissions must not enqueue themselves again. Only the configured relay
   hooks run, with the lane's selected async contexts available through hook execution.
-- Ack after successful relay. Auth, unknown-event, assignment, and malformed-payload
-  failures are permanent; retryable failures requeue within the binding attempt budget.
+- RabbitMQ bounds the event envelope before decoding and before enqueueing.
+- Ack after successful relay. Inactive lane, auth, unknown-event, assignment, and
+  malformed-payload failures are permanent. Retryable failures requeue within the
+  binding attempt budget.
   Final nack delegates dead-letter behavior to the queue/broker.
 - RabbitMQ retries preserve correlation ids but settle independent broker deliveries in their handler scope; stale handlers cannot settle redeliveries. Enqueue/relay diagnostics include the same messageId.
 - Cooldown stops intake/requeues late deliveries; dispose tears down managed queues.

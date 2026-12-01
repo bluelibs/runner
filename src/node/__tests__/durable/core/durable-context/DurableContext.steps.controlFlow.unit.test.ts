@@ -86,6 +86,31 @@ describe("durable: step control flow", () => {
     expect(body).not.toHaveBeenCalled();
   });
 
+  it("does not enter an ordinary step if the attempt aborts while loading progress", async () => {
+    const controller = new AbortController();
+    const { ctx, store } = await createContext(
+      createExecution(),
+      controller.signal,
+    );
+    const load = store.getStepResult.bind(store);
+    jest
+      .spyOn(store, "getStepResult")
+      .mockImplementation(async (id, stepId) => {
+        const result = await load(id, stepId);
+        if (stepId.startsWith("__step-progress:")) {
+          controller.abort("workflow deadline reached");
+        }
+        return result;
+      });
+    const body = jest.fn(async () => 1);
+    const failure = await ctx.step("s1", body).catch((error: unknown) => error);
+
+    expect(
+      cancellationError.is(failure, { reason: "workflow deadline reached" }),
+    ).toBe(true);
+    expect(body).not.toHaveBeenCalled();
+  });
+
   it("rejects new durable operations while paused", async () => {
     const { ctx } = await createContext(
       createExecution({ status: ExecutionStatus.Paused }),

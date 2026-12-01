@@ -169,6 +169,72 @@ describe("RedisCache ref bookkeeping", () => {
     await expect(cache.invalidateRefs([])).resolves.toBe(0);
   });
 
+  it.each([
+    ["size", ["a".repeat(64 * 1024)]],
+    ["count", Array.from({ length: 1_025 }, (_, index) => String(index))],
+  ])("skips a cache write above the ref %s limit", async (_limit, refs) => {
+    const redis = new FakeRedis();
+    const cache = new RedisCache({
+      options: {},
+      prefix: "tests:redis:ref-limits",
+      redis,
+      serializer,
+      taskId: "tests-redis-ref-limits",
+    });
+
+    await cache.set("a", "initial", { refs: ["user:1"] });
+    await cache.set("a", "over limit", { refs });
+
+    await expect(cache.get("a")).resolves.toBe("initial");
+    await expect(cache.invalidateRefs(["user:1"])).resolves.toBe(1);
+  });
+
+  it("can clear an entry whose persisted ref metadata exceeds the byte limit", async () => {
+    const redis = new FakeRedis();
+    const cache = new RedisCache({
+      options: {},
+      prefix: "tests:redis:oversized-stored-refs",
+      redis,
+      serializer,
+      taskId: "tests-redis-oversized-stored-refs",
+    });
+    const hset = jest.spyOn(redis, "hset");
+    await cache.set("a", "initial", { refs: ["user:1"] });
+    const [key, entryId] = hset.mock.calls[1];
+    const storedRefs = JSON.stringify(["a".repeat(64 * 1024)]);
+    await redis.hset(key, entryId, storedRefs);
+    const parse = jest.spyOn(JSON, "parse");
+
+    try {
+      await expect(cache.invalidateKeys(["a"])).resolves.toBe(1);
+      expect(parse).not.toHaveBeenCalledWith(storedRefs);
+    } finally {
+      parse.mockRestore();
+    }
+    await expect(cache.get("a")).resolves.toBeUndefined();
+  });
+
+  it("keeps a replacement entry when an old inverse ref membership survives cleanup", async () => {
+    const redis = new FakeRedis();
+    const cache = new RedisCache({
+      options: {},
+      prefix: "tests:redis:stale-ref-membership",
+      redis,
+      serializer,
+      taskId: "tests-redis-stale-ref-membership",
+    });
+    const hset = jest.spyOn(redis, "hset");
+    await cache.set("a", "initial", { refs: ["user:old"] });
+    const [key, entryId] = hset.mock.calls[1];
+    await redis.hset(key, entryId, JSON.stringify(["a".repeat(64 * 1024)]));
+
+    await cache.set("a", "replacement", { refs: ["user:new"] });
+    await expect(cache.invalidateRefs(["user:old"])).resolves.toBe(0);
+    await expect(cache.get("a")).resolves.toBe("replacement");
+    await expect(cache.invalidateRefs(["user:new"])).resolves.toBe(1);
+    await expect(cache.get("a")).resolves.toBeUndefined();
+  });
+
   it("cleans the evicted entry from its own task ref set during shared-budget eviction", async () => {
     const redis = new FakeRedis();
     const firstCache = new RedisCache({

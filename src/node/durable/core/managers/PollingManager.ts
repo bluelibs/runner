@@ -1,5 +1,9 @@
 import type { IDurableStore } from "../interfaces/store";
 import type { IDurableQueue } from "../interfaces/queue";
+import type {
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
+} from "../interfaces/service";
 import { DurableAuditEntryKind } from "../audit";
 import { TimerType, type Execution, type Timer } from "../types";
 import type { AuditLogger } from "./AuditLogger";
@@ -28,7 +32,10 @@ export type PollingConfig = DurableTimerConfig;
 const REFILL_COALESCE_DELAY_MS = 5;
 
 export interface PollingManagerCallbacks {
-  processExecution: (executionId: string) => Promise<void>;
+  processExecution: (
+    executionId: string,
+    options?: ExecutionDispatchOptions,
+  ) => Promise<ExecutionDispatchResult>;
   kickoffExecution: (executionId: string) => Promise<void>;
 }
 
@@ -315,17 +322,20 @@ export class PollingManager {
 
       assertTimerClaimIsStillOwned();
 
-      if (
-        await handleExecutionTimer({
-          timer,
-          queue: this.queue,
-          maxAttempts: this.maxAttempts,
-          processExecution: this.callbacks.processExecution,
-          onSafeToFinalizeCurrentTimer: () => {
-            safeToFinalizeCurrentTimer = true;
-          },
-        })
-      ) {
+      const dispatch = await handleExecutionTimer({
+        timer,
+        queue: this.queue,
+        maxAttempts: this.maxAttempts,
+        processExecution: this.callbacks.processExecution,
+        onSafeToFinalizeCurrentTimer: () => {
+          safeToFinalizeCurrentTimer = true;
+        },
+      });
+      if (dispatch === "lease-unavailable") {
+        // Let the claim expire so continued contention cannot spin the poller.
+        return;
+      }
+      if (dispatch === "dispatched") {
         assertTimerClaimIsStillOwned();
         await finalizeTimer();
         return;

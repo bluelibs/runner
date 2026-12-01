@@ -19,6 +19,10 @@ import {
 } from "../identityScope.shared";
 import { retryTaskMiddleware } from "../retry.middleware";
 import {
+  resolveCacheHitReader,
+  type CachedResultValidator,
+} from "./resultValidation";
+import {
   cacheResource,
   createCacheInstance,
   type CacheRef,
@@ -58,17 +62,21 @@ export interface CacheRefCollector {
 type CacheMiddlewareConfig = CacheFactoryOptions &
   IdentityScopedMiddlewareConfig & {
     keyBuilder?: (taskId: string, input: any) => CacheKeyBuilderResult;
+    /** Checks the stored output on an external cache hit. */
+    validateCachedResult?: CachedResultValidator;
   };
 
 type ResolvedCacheMiddlewareConfig = {
   cacheOptions: CacheFactoryOptions;
   keyBuilder: (taskId: string, input: any) => CacheKeyBuilderResult;
   identityScope: IdentityScopedMiddlewareConfig["identityScope"];
+  validateCachedResult?: CachedResultValidator;
 };
 
 const cacheMiddlewareConfigPattern: ValidationSchemaInput<CacheMiddlewareConfig> =
   Match.ObjectIncluding({
     keyBuilder: Match.Optional(Function),
+    validateCachedResult: Match.Optional(Function),
     identityScope: identityScopePattern,
     ttl: Match.Optional(Match.PositiveInteger),
     max: Match.Optional(Match.PositiveInteger),
@@ -145,7 +153,8 @@ export function resolveCacheMiddlewareConfig(
     ttlAutopurge: true,
     ...config,
   };
-  const { keyBuilder, identityScope, ...cacheOptions } = mergedConfig;
+  const { keyBuilder, identityScope, validateCachedResult, ...cacheOptions } =
+    mergedConfig;
 
   return {
     keyBuilder: keyBuilder ?? defaultTaskKeyBuilder,
@@ -154,6 +163,7 @@ export function resolveCacheMiddlewareConfig(
       ...cacheOptions,
     },
     identityScope,
+    validateCachedResult,
   };
 }
 
@@ -182,6 +192,16 @@ export const cacheMiddleware = taskMiddlewareBuilder("cache")
       config,
       cache.defaultOptions,
     );
+
+    const cacheHitReader = resolveCacheHitReader(
+      cache.cacheProvider,
+      task!.definition.resultSchema,
+      resolvedConfig.validateCachedResult,
+    );
+    if (cacheHitReader === null) {
+      journal.set(cacheMiddleware.journalKeys.hit, false, { override: true });
+      return next(task!.input);
+    }
 
     const taskId = task!.definition.id;
     let cacheHolderForTask = cache.map.get(taskId)!;
@@ -220,7 +240,10 @@ export const cacheMiddleware = taskMiddlewareBuilder("cache")
       identityContext?.tryUse,
     );
 
-    const cacheHit = await cacheHolderForTask.getEntry(key);
+    let cacheHit = await cacheHolderForTask.getEntry(key);
+    if (cacheHit && cacheHitReader) {
+      cacheHit = await cacheHitReader(cacheHit);
+    }
 
     if (cacheHit) {
       journal.set(cacheMiddleware.journalKeys.hit, true, { override: true });

@@ -15,6 +15,7 @@ import {
   unescapeReservedMarkerKey,
 } from "../../serializer/marker-key-escapes";
 import { TypeRegistry } from "../../serializer/type-registry";
+import { TypedPayloadBudget } from "../../serializer/deserialization-limits";
 import { deserializeLegacy } from "../../serializer/deserializer";
 
 describe("Serializer Module Coverage", () => {
@@ -157,6 +158,7 @@ describe("Serializer Module Coverage", () => {
         maxDepth: 1000,
         unsafeKeys: new Set(),
         typeRegistry: registry,
+        typedPayloadBudget: new TypedPayloadBudget(Infinity, Infinity),
       }) as Record<string, unknown>;
 
       expect(result).toEqual({ own: 2 });

@@ -13,6 +13,8 @@ export interface ExposureFetchConfig {
   baseUrl: string; // ex: http://localhost:7070/__runner
   auth?: ExposureFetchAuthConfig;
   timeoutMs?: number; // optional request timeout
+  /** Maximum buffered response bytes. Defaults to 16 MiB. */
+  maxResponseBytes?: number;
   fetchImpl?: typeof fetch; // custom fetch (optional)
   serializer: SerializerLike; // required serializer
   onRequest?: (requestContext: {

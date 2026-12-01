@@ -12,7 +12,7 @@ import type {
 import type { IDurableStore } from "../interfaces/store";
 import {
   EXECUTION_PAUSED_ABORT_REASON,
-  throwDurablePauseInterruption,
+  createDurablePauseInterruptionError,
 } from "../pauseInterruption";
 import { isTimeoutExceededError, withTimeout } from "../utils";
 import { runAdmittedStepCallback } from "./DurableContext.stepCallback";
@@ -27,11 +27,7 @@ const MAX_STEP_RETRY_BACKOFF_MS = 30_000;
 
 function createSignalStopError(signal: AbortSignal, stepId: string): Error {
   if (signal.reason === EXECUTION_PAUSED_ABORT_REASON) {
-    try {
-      throwDurablePauseInterruption();
-    } catch (pauseError) {
-      return pauseError as Error;
-    }
+    return createDurablePauseInterruptionError();
   }
   return createCancellationErrorFromSignal(
     signal,
@@ -74,6 +70,7 @@ export async function runDurableStepAttempts<T>(params: {
   concurrency: DurableStepConcurrency | undefined;
   options: StepOptions;
   signal: AbortSignal;
+  allowAbortedAttempt?: boolean;
   lockState: ExecutionLockState;
   upFn: (context: DurableStepContext) => Promise<T>;
   assertCanContinue: () => Promise<void>;
@@ -98,10 +95,23 @@ export async function runDurableStepAttempts<T>(params: {
   }
   let admission: StepAdmission | undefined;
 
-  while (true) {
+  const assertCanStartCallback = () => {
     // Pause must win even when quick resume already restored the running record.
-    if (params.signal.reason === EXECUTION_PAUSED_ABORT_REASON)
-      throwDurablePauseInterruption();
+    if (
+      params.signal.aborted &&
+      (!params.allowAbortedAttempt ||
+        params.signal.reason === EXECUTION_PAUSED_ABORT_REASON)
+    ) {
+      throw createSignalStopError(params.signal, params.stepId);
+    }
+  };
+  const runCallback = (step: DurableStepContext) => {
+    assertCanStartCallback();
+    return params.upFn(step);
+  };
+
+  while (true) {
+    assertCanStartCallback();
     if (params.concurrency !== undefined) {
       admission = await acquireStepAdmission({
         ...params,
@@ -131,8 +141,8 @@ export async function runDurableStepAttempts<T>(params: {
               upFn: (context) =>
                 progress.run(context.signal, (step) =>
                   acquired
-                    ? acquired.run(() => params.upFn(step))
-                    : params.upFn(step),
+                    ? acquired.run(() => runCallback(step))
+                    : runCallback(step),
                 ),
               deferRelease: () => {
                 admission = undefined;
@@ -142,11 +152,11 @@ export async function runDurableStepAttempts<T>(params: {
             })
           : params.options.timeout
             ? await withTimeout(
-                progress.run(params.signal, params.upFn),
+                progress.run(params.signal, runCallback),
                 params.options.timeout,
                 `Step ${params.stepId} timed out`,
               )
-            : await progress.run(params.signal, params.upFn);
+            : await progress.run(params.signal, runCallback);
       return { result, admission };
     } catch (error) {
       progress.close();
@@ -159,10 +169,7 @@ export async function runDurableStepAttempts<T>(params: {
       )
         throw error;
       if (params.signal.aborted) {
-        throw createCancellationErrorFromSignal(
-          params.signal,
-          `Durable step '${params.stepId}' cancelled`,
-        );
+        throw createSignalStopError(params.signal, params.stepId);
       }
       if (isTimeoutExceededError(error) || attempts >= maxRetries) throw error;
       attempts += 1;

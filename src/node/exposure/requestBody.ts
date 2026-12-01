@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import type { IncomingMessage } from "http";
 
 import type { SerializerLike } from "../../serializer";
@@ -103,10 +104,12 @@ export async function readJsonBody<T>(
   req: IncomingMessage,
   signal: AbortSignal | undefined,
   serializer: SerializerLike,
-  maxSize?: number,
+  maxSize: number | undefined,
+  authorize: (
+    bodyText: string,
+  ) => Promise<JsonResponse | null> | JsonResponse | null,
 ): Promise<
-  | { ok: true; value: T | undefined; rawText: string }
-  | { ok: false; response: JsonResponse }
+  { ok: true; value: T | undefined } | { ok: false; response: JsonResponse }
 > {
   let body: Buffer;
   try {
@@ -125,20 +128,21 @@ export async function readJsonBody<T>(
     throw err;
   }
 
-  if (body.length === 0) {
-    return { ok: true, value: undefined, rawText: "" };
-  }
+  const invalidJson = () => ({
+    ok: false as const,
+    response: jsonErrorResponse(400, "Invalid JSON body", "INVALID_JSON"),
+  });
+  // Invalid UTF-8 would collapse different wire bytes into the same signed text.
+  if (!isUtf8(body)) return invalidJson();
+
+  const rawText = body.toString("utf8");
+  const authError = await authorize(rawText);
+  if (authError) return { ok: false, response: authError };
+  if (body.length === 0) return { ok: true, value: undefined };
+
   try {
-    const rawText = body.toString("utf8");
-    return {
-      ok: true,
-      value: serializer.parse<T>(rawText),
-      rawText,
-    };
+    return { ok: true, value: serializer.parse<T>(rawText) };
   } catch {
-    return {
-      ok: false,
-      response: jsonErrorResponse(400, "Invalid JSON body", "INVALID_JSON"),
-    };
+    return invalidJson();
   }
 }

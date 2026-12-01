@@ -10,6 +10,7 @@ import { createExecutionId } from "../utils";
 import type { ExecutionLockState } from "./ExecutionManager.locking";
 import { markExecutionLockLost } from "./ExecutionManager.locking";
 import { createRenewableLease } from "../../../resilience/renewableLease";
+import { admissionRetryTimerPrefix } from "./executionRetryTiming";
 
 export type StoreAdmission =
   | {
@@ -66,12 +67,19 @@ export class StoreAdmissionController {
     );
   }
 
-  async defer(executionId: string, retryAfterMs: number): Promise<void> {
+  async defer(
+    executionId: string,
+    retryAfterMs: number,
+    workflowAdmissionRetry?: number,
+  ): Promise<void> {
     const fireAt = new Date(Date.now() + Math.max(1, retryAfterMs));
     await this.store.createTimer({
-      id: `${this.scope}-admission:${executionId}:${createExecutionId()}`,
+      id: `${admissionRetryTimerPrefix(this.scope, executionId)}${createExecutionId()}`,
       executionId,
       type: TimerType.Retry,
+      ...(workflowAdmissionRetry === undefined
+        ? {}
+        : { workflowAdmissionRetry }),
       fireAt,
       status: TimerStatus.Pending,
     });

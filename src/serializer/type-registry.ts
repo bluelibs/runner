@@ -17,6 +17,8 @@ import {
   type RegExpValidatorOptions,
 } from "./regexp-validator";
 import { SpecialTypeId } from "./special-values";
+import { isObjectRecord } from "../tools/typeChecks";
+import type { TypedPayloadBudget } from "./deserialization-limits";
 
 const BUILT_IN_TYPE_IDS = new Set(builtInTypes.map((typeDef) => typeDef.id));
 
@@ -162,15 +164,28 @@ export class TypeRegistry {
     typeDef: TypeDefinition<unknown, unknown>,
     typeId: string,
     data: unknown,
+    budget: TypedPayloadBudget,
   ): unknown {
+    // References can share a large payload while separate typed records revive
+    // it repeatedly. Charge each hydration, including custom type inputs.
+    budget.charge(1);
+    budget.chargeValue(data);
     if (typeId === SpecialTypeId.Symbol) {
       const payload = assertSymbolPayload(data);
       this.assertSymbolPolicy(payload);
+      budget.charge(payload.key.length);
       return typeDef.deserialize(payload);
     }
     if (typeId === "RegExp") {
       const payload = assertRegExpPayload(data, this.regExpOptions);
+      budget.charge(payload.pattern.length + payload.flags.length);
       return typeDef.deserialize(payload);
+    }
+    if (typeId === SpecialTypeId.BigInt && typeof data === "string") {
+      budget.assertBigIntDigits(data);
+    }
+    if (typeId === "Error" && isObjectRecord(data)) {
+      budget.chargeValue(data.customFields);
     }
     return typeDef.deserialize(data);
   }

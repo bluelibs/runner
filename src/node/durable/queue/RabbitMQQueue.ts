@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { durableQueueNotInitializedError } from "../../../errors";
+import {
+  durableExecutionInvariantError,
+  durableQueueNotInitializedError,
+} from "../../../errors";
 import { Logger } from "../../../models/Logger";
+import { check, Match } from "../../../tools/check";
 import {
   RabbitMQTransport,
   type RabbitMQTransportReconnectConfig,
@@ -11,6 +15,48 @@ import type {
   MessageHandler,
   QueueMessage,
 } from "../core/interfaces/queue";
+import { parseWorkflowAdmissionRetry } from "../core/workflowAdmissionBackoff";
+import {
+  signDispatch,
+  verifyDispatchSignature,
+} from "./rabbitMQDispatchSignature";
+
+const MAX_RABBITMQ_DELIVERY_BYTES = 64 * 1024;
+const deliveryPayloadShape = Match.ObjectIncluding({
+  executionId: Match.NonEmptyString,
+  workflowAdmissionRetry: Match.Optional(Match.Any),
+});
+const deliveryType = Match.OneOf("execute", "resume", "schedule");
+const deliveryShape = Match.compile(
+  Match.ObjectIncluding({
+    id: Match.NonEmptyString,
+    type: deliveryType,
+    payload: deliveryPayloadShape,
+    maxAttempts: Match.PositiveInteger,
+    createdAt: String,
+    signature: Match.Optional(Match.RegExp(/^[a-f0-9]{64}$/)),
+  }),
+);
+type DispatchPayload = { executionId: string; workflowAdmissionRetry?: number };
+
+type DispatchIdentity = Pick<
+  QueueMessage<DispatchPayload>,
+  "id" | "type" | "payload" | "maxAttempts" | "createdAt"
+>;
+
+function normalizeDispatchPayload(
+  payload: { executionId: string; workflowAdmissionRetry?: unknown },
+  type: QueueMessage["type"],
+): DispatchPayload {
+  const { executionId } = payload;
+  const workflowAdmissionRetry =
+    type === "resume"
+      ? parseWorkflowAdmissionRetry(payload.workflowAdmissionRetry)
+      : undefined;
+  return workflowAdmissionRetry === undefined
+    ? { executionId }
+    : { executionId, workflowAdmissionRetry };
+}
 
 export interface RabbitMQQueueConfig {
   url?: string;
@@ -33,18 +79,42 @@ export interface RabbitMQQueueConfig {
   prefetch?: number;
   publishOptions?: Record<string, unknown>;
   publishConfirm?: boolean;
+  /** Shared key that authenticates wake-ups across producers and workers. */
+  deliverySigningKey?: string;
+  /** Consumer-owned retry limit for unsigned deliveries. Defaults to three. */
+  unsignedDeliveryMaxAttempts?: number;
   reconnect?: RabbitMQTransportReconnectConfig;
   logger?: Pick<Logger, "error">;
 }
 
 export class RabbitMQQueue implements IDurableQueue {
+  /** A producer signature establishes origin, while a delivery can be replayed. */
+  readonly canFailExecutionOnExhaustion = false;
+  readonly isAdvisoryDispatch = true;
+
   private readonly queueName: string;
+  private readonly deliverySigningKey: string | undefined;
+  private readonly unsignedDeliveryMaxAttempts: number;
   private readonly transport: RabbitMQTransport<QueueMessage<unknown>>;
   private readonly attemptsByMessageId = new Map<string, number>();
 
   constructor(config: RabbitMQQueueConfig) {
     this.queueName =
       config.queue?.name ?? config.queueName ?? "durable_executions";
+    this.deliverySigningKey = config.deliverySigningKey;
+    if (
+      this.deliverySigningKey !== undefined &&
+      Buffer.byteLength(this.deliverySigningKey) < 32
+    ) {
+      durableExecutionInvariantError.throw({
+        message:
+          "Durable RabbitMQ delivery signing keys require at least 32 bytes.",
+      });
+    }
+    this.unsignedDeliveryMaxAttempts = check(
+      config.unsignedDeliveryMaxAttempts ?? 3,
+      Match.PositiveInteger,
+    );
     const logger =
       config.logger ??
       new Logger({
@@ -81,38 +151,56 @@ export class RabbitMQQueue implements IDurableQueue {
   }
 
   private decode(message: ConsumeMessage): QueueMessage<unknown> | null {
-    const parsed = JSON.parse(message.content.toString()) as Partial<
-      QueueMessage<unknown>
-    >;
-    if (!parsed || typeof parsed.id !== "string") {
+    if (message.content.length > MAX_RABBITMQ_DELIVERY_BYTES) {
       return null;
     }
-    const parsedAttempts =
-      typeof parsed.attempts === "number" ? parsed.attempts : 0;
-    const headerAttempts = this.getDeliveryAttemptsFromHeaders(message);
-    const currentAttempts = this.attemptsByMessageId.get(parsed.id);
-    const nextAttempts =
-      Math.max(currentAttempts ?? 0, parsedAttempts, headerAttempts ?? 0) + 1;
-    this.attemptsByMessageId.set(parsed.id, nextAttempts);
+    const parsed: unknown = JSON.parse(message.content.toString());
+    if (!deliveryShape.test(parsed)) {
+      return null;
+    }
+    const createdAt = new Date(parsed.createdAt);
+    if (!Number.isFinite(createdAt.getTime())) {
+      return null;
+    }
+
+    const delivery: DispatchIdentity = {
+      id: parsed.id,
+      type: parsed.type,
+      payload: normalizeDispatchPayload(parsed.payload, parsed.type),
+      maxAttempts: parsed.maxAttempts,
+      createdAt,
+    };
+    const key = this.deliverySigningKey;
+    if (
+      key &&
+      !verifyDispatchSignature(parsed.signature, key, this.queueName, delivery)
+    ) {
+      return null;
+    }
+
+    const reclaimed = message.fields?.redelivered === true;
+    const deliveryCount = message.properties?.headers?.["x-delivery-count"];
+    // An initial delivery can include publisher-supplied headers. Only use
+    // broker counts on a delivery that the broker actually redelivered.
+    const brokerAttempts =
+      reclaimed &&
+      typeof deliveryCount === "number" &&
+      Number.isSafeInteger(deliveryCount) &&
+      deliveryCount > 0
+        ? deliveryCount
+        : 0;
+    const currentAttempts = this.attemptsByMessageId.get(delivery.id) ?? 0;
+    const attempts = Math.max(currentAttempts, brokerAttempts) + 1;
+    this.attemptsByMessageId.set(delivery.id, attempts);
 
     return {
-      ...parsed,
-      attempts: nextAttempts,
-      reclaimed:
-        message.fields?.redelivered === true || (headerAttempts ?? 0) > 0
-          ? true
-          : undefined,
-    } as QueueMessage<unknown>;
-  }
-
-  private getDeliveryAttemptsFromHeaders(
-    message: ConsumeMessage,
-  ): number | undefined {
-    const deliveryCount = message.properties?.headers?.["x-delivery-count"];
-    if (typeof deliveryCount === "number" && Number.isFinite(deliveryCount)) {
-      return deliveryCount;
-    }
-    return undefined;
+      ...delivery,
+      attempts,
+      reclaimed: reclaimed ? true : undefined,
+      maxAttempts: key
+        ? delivery.maxAttempts
+        : this.unsignedDeliveryMaxAttempts,
+    };
   }
 
   async init(): Promise<void> {
@@ -123,14 +211,34 @@ export class RabbitMQQueue implements IDurableQueue {
     message: Omit<QueueMessage<T>, "id" | "createdAt" | "attempts">,
   ): Promise<string> {
     const id = randomUUID();
-    const fullMessage: QueueMessage<T> = {
-      ...message,
+    const type = check(message.type, deliveryType);
+    const payload = check(message.payload, deliveryPayloadShape);
+    const fullMessage: DispatchIdentity = {
       id,
+      type,
+      payload: normalizeDispatchPayload(payload, type),
+      maxAttempts: check(message.maxAttempts, Match.PositiveInteger),
       createdAt: new Date(),
-      attempts: 0,
     };
-
-    await this.transport.publish(Buffer.from(JSON.stringify(fullMessage)));
+    const key = this.deliverySigningKey;
+    const wireMessage = {
+      ...fullMessage,
+      attempts: 0,
+      ...(key
+        ? {
+            signature: signDispatch(key, this.queueName, fullMessage).toString(
+              "hex",
+            ),
+          }
+        : {}),
+    };
+    const content = Buffer.from(JSON.stringify(wireMessage));
+    if (content.length > MAX_RABBITMQ_DELIVERY_BYTES) {
+      durableExecutionInvariantError.throw({
+        message: "Durable RabbitMQ delivery exceeds its envelope size limit.",
+      });
+    }
+    await this.transport.publish(content);
     return id;
   }
 

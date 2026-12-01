@@ -22,7 +22,10 @@ The serializer accepts the following options:
 | `maxRegExpPatternLength` | `number`   | `1024`     | Maximum allowed RegExp pattern length                                  |
 | `allowUnsafeRegExp`      | `boolean`  | `false`    | Allow patterns that fail the RegExp safety heuristic                   |
 | `allowedTypes`           | `string[]` | `null`     | Whitelist of type IDs allowed during deserialization (null = all)      |
-| `symbolPolicy`           | `string`   | `allow-all`      | Symbol deserialization policy: `allow-all`, `well-known-only`, `disabled` |
+| `symbolPolicy`           | `string`   | `well-known-only` | Symbol policy for deserialization |
+| `maxPayloadBytes`       | `number`   | `16777216` | UTF-8 input bytes before JSON parsing |
+| `maxPayloadEntries`     | `number`   | `1000000`  | JSON structure before parsing and cumulative typed hydration work |
+| `maxBigIntDigits`       | `number`   | `16384`    | Decimal digits per hydrated BigInt |
 | `pretty`                 | `boolean`  | `false`    | Enable indented JSON output                                            |
 
 ---
@@ -297,6 +300,19 @@ Deserialization is guarded by a depth counter:
 - Valid values: non-negative finite integers, or `Infinity` for no limit.
 - Invalid values (`-5`, `NaN`, `undefined`) fall back to the default.
 - When `depth > maxDepth`, deserialization throws `Maximum depth exceeded (N)`.
+
+The byte and entry limits are checked before `JSON.parse`. The entry limit
+counts opening array and object delimiters, commas, and colons outside strings.
+Typed hydration has a separate budget with the same ceiling. A typed record
+consumes one unit, with additional units for array elements, string code units,
+or object fields the type consumes. Reusing the same graph reference for
+multiple typed values consumes budget for every hydration.
+
+The byte, entry, and BigInt digit limits accept nonnegative safe integers or
+`Infinity` to disable a limit. Increase limits for trusted data that exceeds
+the defaults. The symbol policy defaults to `well-known-only`. To read older
+trusted payloads with global symbols, configure `symbolPolicy: "allow-all"`.
+This opt-in permits additions to the process-wide global symbol registry.
 
 RegExp payloads are validated:
 

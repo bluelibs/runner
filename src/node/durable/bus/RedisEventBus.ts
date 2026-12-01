@@ -167,11 +167,8 @@ export class RedisEventBus implements IEventBus {
     const parsed = this.tryParse(() =>
       this.serializer.deserialize<unknown>(message),
     );
-    const event = this.toBusEvent(parsed);
-    if (event) return event;
-
-    const legacyParsed = this.tryParse(() => JSON.parse(message) as unknown);
-    return this.toBusEvent(legacyParsed);
+    // The serializer already reads legacy JSON; bypassing it would skip its limits.
+    return this.toBusEvent(parsed);
   }
 
   async publish(channel: string, event: BusEvent): Promise<void> {

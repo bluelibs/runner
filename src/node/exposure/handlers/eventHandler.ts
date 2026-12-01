@@ -139,24 +139,19 @@ export const createEventHandler = (deps: EventHandlerDeps) => {
       const body = await readJsonBody<{
         payload?: unknown;
         returnPayload?: boolean;
-      }>(req, controller.signal, serializer, limits?.json?.maxSize);
+      }>(
+        req,
+        controller.signal,
+        serializer,
+        limits?.json?.maxSize,
+        (bodyText) => authorizeEventBody(req, policyEventId, bodyText),
+      );
       if (!body.ok) {
         applyCorsActual(req, res, cors);
         respondJson(res, body.response, serializer);
         return;
       }
       const returnPayload = Boolean(body.value?.returnPayload);
-      // Hash the exact received bytes (see taskHandler for the rationale).
-      const bodyAuthError = await authorizeEventBody(
-        req,
-        policyEventId,
-        body.rawText,
-      );
-      if (bodyAuthError) {
-        applyCorsActual(req, res, cors);
-        respondJson(res, bodyAuthError, serializer);
-        return;
-      }
       if (returnPayload && storeEvent.event.parallel) {
         applyCorsActual(req, res, cors);
         respondJson(

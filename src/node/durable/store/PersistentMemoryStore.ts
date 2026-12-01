@@ -1,7 +1,8 @@
 import * as fs from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { durableStoreShapeError } from "../../../errors";
 import { Serializer } from "../../../serializer";
+import { trustedSnapshotRead } from "../../../serializer/deserialization-limits";
 import { MemoryStore, type MemoryStoreSnapshot } from "./MemoryStore";
 import type {
   DurableExecutionWaiter,
@@ -21,12 +22,15 @@ export interface PersistentMemoryStoreConfig {
    *
    * Intended for single-process local/dev scenarios where crash recovery should
    * survive process restarts without provisioning Redis/RabbitMQ.
+   * Use a trusted path whose immediate directory is owned by the app user
+   * and writable only by that user on Unix.
    */
   filePath: string;
   /**
    * Serializer used to persist and restore the durable snapshot payload.
    *
-   * Defaults to Runner's standard serializer when omitted.
+   * Defaults to Runner's standard serializer when omitted. Snapshots honor
+   * explicitly configured byte and entry limits.
    */
   serializer?: Serializer;
 }
@@ -84,6 +88,7 @@ export class PersistentMemoryStore extends MemoryStore {
     }
 
     try {
+      await assertSnapshotDirectory(dirname(this.filePath));
       const payload = await fs.readFile(this.filePath, "utf8");
       this.restoreSnapshot(this.parseSnapshot(payload));
     } catch (error) {
@@ -136,7 +141,9 @@ export class PersistentMemoryStore extends MemoryStore {
   }
 
   private parseSnapshot(payload: string): MemoryStoreSnapshot {
-    const parsed = this.serializer.deserialize<unknown>(payload);
+    const parsed = this.serializer.deserialize<unknown>(payload, {
+      [trustedSnapshotRead]: true,
+    });
     if (!isRecord(parsed)) {
       return durableStoreShapeError.throw({
         message:
@@ -186,20 +193,46 @@ export class PersistentMemoryStore extends MemoryStore {
 
   private async writeSnapshot(payload: string): Promise<void> {
     const directory = dirname(this.filePath);
-    const tempFilePath = `${this.filePath}.tmp`;
-
-    await fs.mkdir(directory, { recursive: true });
 
     try {
-      await fs.writeFile(tempFilePath, payload, "utf8");
-      await fs.rename(tempFilePath, this.filePath);
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      await assertSnapshotDirectory(directory);
+      // Keep staging on the destination filesystem for the atomic rename.
+      const stagingDirectory = await fs.mkdtemp(
+        join(directory, ".runner-snapshot-"),
+      );
+      try {
+        const tempFilePath = join(stagingDirectory, "snapshot");
+        await fs.writeFile(tempFilePath, payload, {
+          encoding: "utf8",
+          flag: "wx",
+          mode: 0o600,
+        });
+        await fs.rename(tempFilePath, this.filePath);
+      } finally {
+        await fs
+          .rm(stagingDirectory, { recursive: true, force: true })
+          .catch(() => undefined);
+      }
     } catch (error) {
-      await fs.unlink(tempFilePath).catch(() => undefined);
       throw durableStoreShapeError.new({
         message:
           `Failed to persist memory workflow snapshot to '${this.filePath}'. ` +
           describeError(error),
       });
     }
+  }
+}
+
+async function assertSnapshotDirectory(directory: string): Promise<void> {
+  const stats = await fs.lstat(directory);
+  const uid = process.getuid?.();
+  if (
+    !stats.isDirectory() ||
+    (uid !== undefined && (stats.uid !== uid || (stats.mode & 0o022) !== 0))
+  ) {
+    throw durableStoreShapeError.new({
+      message: `Snapshot directory '${directory}' must be a real directory owned by the app user and writable only by that user.`,
+    });
   }
 }

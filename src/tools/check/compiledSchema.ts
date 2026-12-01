@@ -2,6 +2,8 @@ import { createMatchError } from "./errors";
 import { DEFAULT_MATCH_MAX_DEPTH } from "./matcher/shared";
 import { hydrateMatchedValue } from "./hydration";
 import { collectMatchFailures, collectMatchResult } from "./matcher";
+import { MatchPatternBase } from "./matcher/patterns";
+import { isBuiltInMatchToken } from "./matcher/tokens";
 import { matchToJsonSchema } from "./toJsonSchema";
 import type {
   InferMatchPattern,
@@ -51,6 +53,15 @@ class CompiledMatchPatternSchema<
   toJSONSchema(options?: MatchToJsonSchemaOptions): MatchJsonSchema {
     return matchToJsonSchema(this.pattern, options);
   }
+}
+
+/** Distinguishes native validation and hydration from opaque schema transforms. */
+export function isNativeMatchSchema(value: unknown): boolean {
+  return (
+    value instanceof CompiledMatchPatternSchema ||
+    value instanceof MatchPatternBase ||
+    isBuiltInMatchToken(value)
+  );
 }
 
 export function compileMatchPattern<TPattern extends MatchPattern>(

@@ -33,7 +33,8 @@ describe("createMixedHttpClient (unit)", () => {
         body: JSON.parse(bodyStr),
       });
       return {
-        text: async () => new Serializer().stringify({ ok: true, result: 42 }),
+        body: new Response(new Serializer().stringify({ ok: true, result: 42 }))
+          .body,
       } as unknown as Response;
     };
 
@@ -186,8 +187,9 @@ describe("createMixedHttpClient (unit)", () => {
         body: JSON.parse(String(init?.body ?? "")),
       });
       return {
-        text: async () =>
+        body: new Response(
           new Serializer().stringify({ ok: true, result: undefined }),
+        ).body,
       } as unknown as Response;
     };
 
@@ -209,8 +211,9 @@ describe("createMixedHttpClient (unit)", () => {
         body: new Serializer().parse(String(init?.body ?? "")),
       });
       return {
-        text: async () =>
+        body: new Response(
           new Serializer().stringify({ ok: true, result: { x: 2 } }),
+        ).body,
       } as unknown as Response;
     };
 
@@ -245,7 +248,8 @@ describe("createMixedHttpClient (unit)", () => {
         body: JSON.parse(String(init?.body ?? "")),
       });
       return {
-        text: async () => new Serializer().stringify({ ok: true, result: 9 }),
+        body: new Response(new Serializer().stringify({ ok: true, result: 9 }))
+          .body,
       } as unknown as Response;
     };
 
@@ -273,7 +277,8 @@ describe("createMixedHttpClient (unit)", () => {
         body: JSON.parse(String(init?.body ?? "")),
       });
       return {
-        text: async () => new Serializer().stringify({ ok: true, result: 10 }),
+        body: new Response(new Serializer().stringify({ ok: true, result: 10 }))
+          .body,
       } as unknown as Response;
     };
 
@@ -301,7 +306,8 @@ describe("createMixedHttpClient (unit)", () => {
         body: JSON.parse(String(init?.body ?? "")),
       });
       return {
-        text: async () => new Serializer().stringify({ ok: true, result: 11 }),
+        body: new Response(new Serializer().stringify({ ok: true, result: 11 }))
+          .body,
       } as unknown as Response;
     };
 

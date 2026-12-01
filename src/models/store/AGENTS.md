@@ -47,6 +47,8 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Registration maintains maps, ownership, reference lookup, and tag indexes
   together. Owned registration fails fast and discards a failed build; do not
   introduce a partial visibility-only rollback for that path.
+- Dependency validation returns the acyclic graph used for startup middleware
+  preparation, keeping ordering consistent with cycle detection.
 - Explicit exports and isolation apply to dependency wiring as well as runtime
   access. Route checks through `../VisibilityTracker.ts`.
 - Locks freeze mutable registration/interception surfaces after startup.

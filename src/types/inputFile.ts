@@ -21,7 +21,10 @@ export interface InputFile<TStream = unknown> extends InputFileMeta {
   stream(): TStream;
 
   /**
-   * Persist the stream to a temporary file on disk and return its path and number of bytes written.
+   * Persist the stream to a temporary file and return its path and byte count.
+   * The Node implementation creates a private subdirectory under `dir`, which
+   * defaults to the system temporary directory. Remove that subdirectory when
+   * the file is no longer needed.
    */
   toTempFile(dir?: string): Promise<{ path: string; bytesWritten: number }>;
 }

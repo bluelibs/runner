@@ -22,6 +22,7 @@ export function ensureLedgerDayState(
 
   const created: DayState = {
     spentUsd: 0,
+    reservedUsd: 0,
     requestCount: 0,
     stopped: false,
     stopReason: null,
@@ -68,9 +69,11 @@ function pruneDayStates(
   storageLimits: BudgetLedgerStorageLimits,
 ): void {
   while (state.dayStateByDay.size > storageLimits.maxTrackedDays) {
-    const oldestDay = state.dayStateByDay.keys().next().value;
-    if (!oldestDay || oldestDay === currentDay) return;
-    state.dayStateByDay.delete(oldestDay);
+    const evictableDay = [...state.dayStateByDay].find(
+      ([day, dayState]) => day !== currentDay && dayState.reservedUsd === 0,
+    );
+    if (!evictableDay) return;
+    state.dayStateByDay.delete(evictableDay[0]);
   }
 }
 

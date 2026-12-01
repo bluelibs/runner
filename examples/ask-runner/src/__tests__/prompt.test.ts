@@ -1,4 +1,4 @@
-import { buildSystemPrompt, estimateTokenCount } from "../app/ai/prompt";
+import { buildSystemPrompt } from "../app/ai/prompt";
 
 describe("prompt helpers", () => {
   test("buildSystemPrompt keeps static instructions and AI docs markers", () => {
@@ -45,9 +45,5 @@ describe("prompt helpers", () => {
       "To further understand the abstractizations here is the same documentation again:",
     );
     expect(prompt.match(/Runner docs body/g)).toHaveLength(2);
-  });
-
-  test("estimateTokenCount rounds up", () => {
-    expect(estimateTokenCount("12345", 4)).toBe(2);
   });
 });

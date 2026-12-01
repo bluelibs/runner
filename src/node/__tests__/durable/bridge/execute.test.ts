@@ -5,7 +5,7 @@ import {
   SuspensionSignal,
   ContinuationSignal,
 } from "../../../durable/core/interfaces/context";
-import { EXECUTION_PAUSED_ABORT_REASON } from "../../../durable/core/pauseInterruption";
+import { createDurablePauseInterruptionError } from "../../../durable/core/pauseInterruption";
 import { runtimeShutdownAbortReason } from "../../../../tools/runtimeShutdownAbortReason";
 
 describe("persisted event execution contracts", () => {
@@ -95,12 +95,15 @@ describe("persisted event execution contracts", () => {
     },
   );
 
-  it.each([EXECUTION_PAUSED_ABORT_REASON, runtimeShutdownAbortReason])(
+  it.each([
+    ["pause", createDurablePauseInterruptionError()],
+    ["shutdown", cancellationError.new({ reason: runtimeShutdownAbortReason })],
+  ])(
     "does not compensate an interrupted forward hook: %s",
-    async (reason) => {
+    async (_kind, interruption) => {
       const undo = jest.fn(async () => {});
       const fixture = await setup(async () => {
-        throw cancellationError.new({ reason });
+        throw interruption;
       }, undo);
       try {
         await expect(fixture.execute({ compensation: true })).rejects.toThrow();
@@ -114,13 +117,16 @@ describe("persisted event execution contracts", () => {
     },
   );
 
-  it.each([EXECUTION_PAUSED_ABORT_REASON, runtimeShutdownAbortReason])(
+  it.each([
+    ["pause", createDurablePauseInterruptionError()],
+    ["shutdown", cancellationError.new({ reason: runtimeShutdownAbortReason })],
+  ])(
     "parks interrupted undo without recording compensation failure: %s",
-    async (reason) => {
+    async (_kind, interruption) => {
       const fixture = await setup(
         async () => "receipt",
         async () => {
-          throw cancellationError.new({ reason });
+          throw interruption;
         },
       );
       try {

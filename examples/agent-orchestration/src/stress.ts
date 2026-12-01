@@ -1,5 +1,5 @@
 import { run } from "@bluelibs/runner";
-import { waitUntil } from "@bluelibs/runner/node";
+import { waitForSignalCheckpoint } from "./index.js";
 
 import {
   buildMemoryStressAgentApp,
@@ -34,39 +34,6 @@ let namespaceCounter = 0;
 function createEphemeralNamespace(prefix: string): string {
   namespaceCounter += 1;
   return `${prefix}-${Date.now().toString(36)}-${namespaceCounter}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function isWaitingForSignal(
-  value: unknown,
-  signalId: string,
-): value is { state: "waiting"; signalId: string } {
-  return isRecord(value) && value.state === "waiting" && value.signalId === signalId;
-}
-
-async function waitForSignalCheckpoint(params: {
-  repository: {
-    findOneOrFail(query: {
-      id: string;
-    }): Promise<{ steps: Array<{ result: unknown }> }>;
-  };
-  executionId: string;
-  signalId: string;
-}): Promise<void> {
-  await waitUntil(
-    async () => {
-      const detail = await params.repository.findOneOrFail({
-        id: params.executionId,
-      });
-      return detail.steps.some((stepResult) =>
-        isWaitingForSignal(stepResult.result, params.signalId),
-      );
-    },
-    { timeoutMs: 10_000, intervalMs: 20 },
-  );
 }
 
 function buildInstruction(index: number): StressInstruction {

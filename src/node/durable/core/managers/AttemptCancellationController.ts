@@ -3,8 +3,8 @@ import type { IEventBus } from "../interfaces/bus";
 import { Logger } from "../../../../models/Logger";
 import { runtimeShutdownAbortReason } from "../../../../tools/runtimeShutdownAbortReason";
 import {
+  coalesceExecutionControlRechecks,
   getCancellationState,
-  getPauseState,
   publishExecutionCancellationRequested,
   publishExecutionPauseRequested,
   startExecutionCancellationPollingFallback,
@@ -12,6 +12,7 @@ import {
 } from "./ExecutionManager.cancellation";
 import {
   type ExecutionPauseState,
+  getAttemptPauseState,
   shouldPauseAbortAttempt,
 } from "./ExecutionManager.pauseControl";
 
@@ -26,12 +27,7 @@ export interface AttemptCancellationControllerDeps {
   liveCancellationEventBus: IEventBus | null;
 }
 
-/**
- * Owns the live, in-memory side of cancellation: the set of in-flight attempt
- * abort controllers, the shutdown-interruption latch, and the optional live
- * cancellation listener. Kept separate from {@link ExecutionManager} so the
- * coordinator stays free of mutable abort bookkeeping.
- */
+/** Owns active attempts, their control checks, and shutdown interruption. */
 export class AttemptCancellationController {
   private readonly activeAttemptControllers = new Map<
     string,
@@ -42,16 +38,17 @@ export class AttemptCancellationController {
     AbortController,
     number
   >();
+  private readonly recheckExecutionControl = coalesceExecutionControlRechecks(
+    this.applyStoredControl.bind(this),
+    this.startPollingFallback.bind(this),
+  );
+  private readonly stopPolling = new WeakMap<AbortController, () => void>();
   private shutdownInterruptionReason: string | null = null;
   private liveCancellationListenerStop: (() => Promise<void>) | null = null;
 
   constructor(private readonly deps: AttemptCancellationControllerDeps) {}
 
-  /**
-   * The reason supplied to the most recent {@link interruptActiveAttempts}, used
-   * by attempt-error handling to recognise a cooperative shutdown abort and let
-   * the execution resume on the next runtime instead of failing it.
-   */
+  /** Supplies the latched shutdown reason so interrupted attempts can park. */
   getShutdownInterruptionReason(): string | null {
     return this.shutdownInterruptionReason;
   }
@@ -66,10 +63,22 @@ export class AttemptCancellationController {
       this.liveCancellationListenerStop =
         await startLiveExecutionCancellationListener({
           eventBus,
-          abortActiveAttempt: (executionId, reason) =>
-            this.abortActiveAttempt(executionId, reason),
-          abortPausedAttempt: (executionId, pause) =>
-            this.abortPausedAttempt(executionId, pause),
+          recheckExecutionControl: async (executionId) => {
+            const controller = this.activeAttemptControllers.get(executionId);
+            if (
+              !controller ||
+              controller.signal.aborted ||
+              this.stopPolling.has(controller)
+            )
+              return;
+
+            try {
+              await this.recheckExecutionControl(executionId, controller);
+            } catch (error) {
+              this.startPollingFallback(executionId, controller);
+              throw error;
+            }
+          },
         });
     } catch (error) {
       this.liveCancellationListenerStop = null;
@@ -205,22 +214,10 @@ export class AttemptCancellationController {
     if (params.pausedAt) {
       this.attemptStartPauseStamps.set(controller, params.pausedAt.getTime());
     }
-    let stopWatcher: (() => void) | undefined;
 
     if (this.liveCancellationListenerStop) {
       try {
-        const execution = await this.deps.store.getExecution(
-          params.executionId,
-        );
-        const cancellationState = getCancellationState(execution);
-        if (cancellationState) {
-          this.abortActiveAttempt(params.executionId, cancellationState.reason);
-        } else {
-          const pauseState = getPauseState(execution);
-          if (pauseState) {
-            this.abortPausedAttempt(params.executionId, pauseState);
-          }
-        }
+        await this.recheckExecutionControl(params.executionId, controller);
       } catch (error) {
         try {
           await this.deps.logger.warn(
@@ -235,23 +232,17 @@ export class AttemptCancellationController {
         }
 
         if (!controller.signal.aborted) {
-          stopWatcher = this.startPollingFallback({
-            executionId: params.executionId,
-            controller,
-          });
+          this.startPollingFallback(params.executionId, controller);
         }
       }
     } else {
-      stopWatcher = this.startPollingFallback({
-        executionId: params.executionId,
-        controller,
-      });
+      this.startPollingFallback(params.executionId, controller);
     }
 
     return {
       signal: controller.signal,
       stop: () => {
-        stopWatcher?.();
+        this.stopPolling.get(controller)?.();
         if (
           this.activeAttemptControllers.get(params.executionId) === controller
         ) {
@@ -261,16 +252,47 @@ export class AttemptCancellationController {
     };
   }
 
-  private startPollingFallback(params: {
-    executionId: string;
-    controller: AbortController;
-  }): () => void {
-    return startExecutionCancellationPollingFallback({
-      executionId: params.executionId,
-      controller: params.controller,
-      store: this.deps.store,
-      abortActiveAttempt: (id, reason) => this.abortActiveAttempt(id, reason),
-      abortPausedAttempt: (id, pause) => this.abortPausedAttempt(id, pause),
-    });
+  private async applyStoredControl(
+    executionId: string,
+    controller: AbortController,
+  ): Promise<boolean> {
+    const execution = await this.deps.store.getExecution(executionId);
+    // The attempt can settle or be replaced while the store read is pending.
+    if (
+      this.activeAttemptControllers.get(executionId) !== controller ||
+      controller.signal.aborted
+    ) {
+      return false;
+    }
+
+    const cancellation = getCancellationState(execution);
+    if (cancellation) {
+      this.abortActiveAttempt(executionId, cancellation.reason);
+      return false;
+    }
+    const pause = getAttemptPauseState(execution);
+    if (pause) this.abortPausedAttempt(executionId, pause);
+    return !controller.signal.aborted;
+  }
+
+  private startPollingFallback(
+    executionId: string,
+    controller: AbortController,
+  ): void {
+    if (
+      this.activeAttemptControllers.get(executionId) !== controller ||
+      controller.signal.aborted ||
+      this.stopPolling.has(controller)
+    ) {
+      return;
+    }
+    this.stopPolling.set(
+      controller,
+      startExecutionCancellationPollingFallback({
+        controller,
+        recheckExecutionControl: () =>
+          this.recheckExecutionControl(executionId, controller),
+      }),
+    );
   }
 }

@@ -425,6 +425,7 @@ export class DurableContext implements IDurableWorkflowContext {
               this.stepContext.run(step, () => upFn(step)),
             ),
           signal: this.cancellationSignal,
+          allowAbortedAttempt: allowCancellationRequested,
           downFn,
           compensations: this.compensations,
         }),

@@ -26,7 +26,10 @@ export async function waitForSignalCheckpoint(params: {
   repository: {
     findOneOrFail(query: {
       id: string;
-    }): Promise<{ steps: Array<{ result: unknown }> }>;
+    }): Promise<{
+      execution: { status: string };
+      steps: Array<{ result: unknown }>;
+    }>;
   };
   executionId: string;
   signalId: string;
@@ -36,8 +39,11 @@ export async function waitForSignalCheckpoint(params: {
       const detail = await params.repository.findOneOrFail({
         id: params.executionId,
       });
-      return detail.steps.some((stepResult) =>
-        isWaitingForSignal(stepResult.result, params.signalId),
+      return (
+        detail.execution.status === "sleeping" &&
+        detail.steps.some((stepResult) =>
+          isWaitingForSignal(stepResult.result, params.signalId),
+        )
       );
     },
     { timeoutMs: 10_000, intervalMs: 20 },

@@ -21,7 +21,7 @@ describe("createExposureFetch - context header and typed rethrow", () => {
         },
       };
       return {
-        text: async () => serializer.stringify(env),
+        body: new Response(serializer.stringify(env)).body,
       } as unknown as Response;
     });
 
@@ -70,7 +70,7 @@ describe("createExposureFetch - context header and typed rethrow", () => {
       calls.push({ url: String(url), headers: init?.headers ?? {} });
       const env = { ok: true, result: 1 };
       return {
-        text: async () => serializer.stringify(env),
+        body: new Response(serializer.stringify(env)).body,
       } as unknown as Response;
     });
     const contexts = [

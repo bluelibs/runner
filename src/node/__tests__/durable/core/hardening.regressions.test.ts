@@ -76,9 +76,11 @@ describe("durable: PR #158 hardening and scalability regressions", () => {
       .mockImplementation(async (cmd, expected) => {
         if (first && cmd.status === "completed") {
           first = false;
-          await f.store.updateExecution(f.execution.id, {
+          const current = (await f.store.getExecution(f.execution.id))!;
+          await f.store.saveExecution({
+            ...current,
             current: undefined,
-            updatedAt: new Date(Date.now() + 5_000),
+            updatedAt: new Date(current.updatedAt.getTime() + 1),
           });
           return false;
         }

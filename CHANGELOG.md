@@ -2,10 +2,34 @@
 
 ## Unreleased
 
-- Durable workflow queues can use Redis Streams on Redis 6.2+ in both `redisWorkflow` and `postgresWorkflow`. Select `queue.transport: "redis-streams"` for consumer-group delivery and recovery of abandoned messages. RabbitMQ remains the default queue transport.
+## 7.0.0
+
+### Durable Workflows
+
+- Durable workflow queues can use Redis Streams on Redis 6.2+ in both `redisWorkflow` and `postgresWorkflow`. Select `queue.transport: "redis-streams"` for consumer-group delivery and recovery of abandoned messages. Existing RabbitMQ queue configurations keep using RabbitMQ. Workflows execute locally when `queue` is omitted.
 - Redis Streams and RabbitMQ workers requeue deliveries when execution ownership is lost. Redeliveries wait for the previous execution lease and stay queued if the lease remains unavailable.
 - `postgresWorkflow` uses native PostgreSQL result and command notifications by default when connection settings are available and Redis is omitted. This opens one dedicated listener session per resource and changes the wait polling fallback from 500 ms to 5 seconds. Deployments using transaction pooling can supply a session-capable listener connection or set `eventBus.postgres: false`. Pool-only and Redis configurations retain their polling defaults.
 - Result polling rejects intervals outside the supported Node timer range of 1 to 2147483647 milliseconds.
+- Memory stores index pending timers by due time and execution. Redis timer claims use batched reads, and the per-execution timer index is filled lazily for existing data. SQL stores batch timer claims and cleanup. Upgrade all Redis writers before relying on the new timer index for recovery.
+
+### Security and Migration
+
+- Durable workers verify persisted pause and cancellation state before interrupting an attempt. RabbitMQ and Redis Streams settle exhausted deliveries at the broker. Enable `recovery.enabled` on a recovery worker to redispatch abandoned executions. Drain existing unsigned messages before enabling `queue.deliverySigningKey` and upgrade all workers to apply the new settlement behavior. Trusted custom queues can opt into workflow terminalization with `canFailExecutionOnExhaustion: true`.
+- Saturated workflow concurrency retries start at 100 ms and back off with jitter up to one second. Rate-limit retries still follow the fixed window.
+- Resource middleware runs after its required dependencies are prepared, and startup reports dependency cycles before initialization.
+- Custom durable task executors receive schema-parsed inputs. Executors that already validate through their own execution pipeline can declare `validatesTaskInput: true`.
+- `durable.signal()` requires a registered matching waiter and throws `durableSignalNotWaitingError` when delivery is unavailable. Senders can retry after the workflow is waiting. Signals already buffered on disk still drain in FIFO order. Built-in stores persist the resume timer with the accepted signal.
+- Deserialization defaults to 16 MiB per payload, 1,000,000 structural and typed entries, and 16,384 digits per bigint. Configure `maxPayloadBytes`, `maxPayloadEntries`, and `maxBigIntDigits` before upgrading readers of larger trusted records. Local file-backed memory snapshots apply aggregate byte and entry limits when explicitly configured. The default symbol policy accepts well-known symbols. Use `symbolPolicy: "allow-all"` only for trusted data that needs registered global symbols.
+- For signed RPC lanes, opt into `replayProtection` on both peers and register a shared, durable `exposure.requestReceiptStore` on serving workers. A duplicate receives a conflict response. A lost reply leaves the result unknown to the caller.
+- Tasks with custom result parsers can resume external caching by providing a `validateCachedResult` predicate that checks the stored output shape.
+- Network RPC calls make one attempt by default. Set `retry: { maxAttempts: 3 }` to retain the previous budget for operations that can safely repeat. Configure `maxResponseBytes` for buffered HTTP responses that need more than the default 16 MiB.
+- Signed RPC clients and servers must upgrade together to use the updated request binding. Signed streaming and multipart RPC requests are rejected until the transport can verify content before invoking the task.
+- Persistent memory snapshots require a trusted parent directory. On Unix, the directory must be owned by the application user and only that user may have write permission. Temporary upload copies live in their own private directory. Remove that directory after consuming the file.
+- The example apps use safer signing and proxy defaults. Express requires an existing account for its administrator ID, Fastify limits demo seeding to development and tests, and Studio checks browser request origins and blocks framing.
+
+### Dependencies
+
+- Update the locked versions of `amqplib` to 2.4.2, `ioredis` to 6.1.0, and `cron-parser` to 5.10.7.
 
 ## 6.10.0 - 2026-11-25
 

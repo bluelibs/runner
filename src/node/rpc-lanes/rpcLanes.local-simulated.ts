@@ -6,7 +6,6 @@ import {
   symbolRpcLaneRoutedBy,
 } from "../../types/symbols";
 import {
-  hashRemoteLanePayload,
   issueRemoteLaneToken,
   verifyRemoteLaneToken,
 } from "../remote-lanes/laneAuth";
@@ -18,7 +17,7 @@ import {
   assertTaskOwnership,
   type RpcLanesRuntimeContext,
 } from "./rpcLanes.runtime.utils";
-import { getBindingAuthForRpcLane } from "./rpcLanes.auth";
+import { getBindingAuthForRpcLane, hashRpcLaneJsonBody } from "./rpcLanes.auth";
 
 export function applyLocalSimulatedModeRouting(
   context: RpcLanesRuntimeContext,
@@ -49,7 +48,7 @@ export function applyLocalSimulatedModeRouting(
           {
             kind: "rpc-task",
             targetId: taskId,
-            payloadHash: hashRemoteLanePayload(
+            payloadHash: hashRpcLaneJsonBody(
               dependencies.serializer.stringify({ input: transportedInput }),
             ),
           },
@@ -77,7 +76,7 @@ export function applyLocalSimulatedModeRouting(
       {
         kind: "rpc-event",
         targetId: resolvedEmissionEventId,
-        payloadHash: hashRemoteLanePayload(
+        payloadHash: hashRpcLaneJsonBody(
           dependencies.serializer.stringify({ payload: transportedPayload }),
         ),
       },

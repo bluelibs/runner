@@ -54,11 +54,14 @@ If you make changes within this directory, update this AGENTS.md in the same cha
   through the store; local names are not unique across resource subtrees.
 - Tasks recompose before the store locks so initialization-time interceptors
   take effect. Cache composed runners only after locking.
+- Prepare resource middleware in validated dependency order. A resource may
+  initialize during dependency extraction, so its applicable middleware needs
+  its dependencies before that extraction begins.
 - Prepare hook dependencies before resource initialization can emit events;
   retain buffered-event and concurrent initialization behavior.
-- Lifecycle work and ordinary work have different admission rules. Propagate
-  call source, journal, and abort signal through wrappers rather than inventing
-  fresh metadata at each boundary.
+- Lifecycle work and ordinary work have different admission rules. Wrappers
+  own the call source and forward the journal and abort signal. EventManager
+  grants lifecycle admission only through its explicit lifecycle entry point.
 
 ## Tests
 

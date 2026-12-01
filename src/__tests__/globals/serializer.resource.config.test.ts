@@ -27,6 +27,9 @@ describe("global serializer resource config", () => {
       pretty: true,
       allowedTypes: ["Date"],
       symbolPolicy: "disabled",
+      maxPayloadBytes: 256,
+      maxPayloadEntries: 30,
+      maxBigIntDigits: 8,
     });
     const initSerializer = resources.serializer.init;
 
@@ -34,6 +37,9 @@ describe("global serializer resource config", () => {
       pretty: true,
       allowedTypes: ["Date"],
       symbolPolicy: "disabled",
+      maxPayloadBytes: 256,
+      maxPayloadEntries: 30,
+      maxBigIntDigits: 8,
     });
     expect(initSerializer).toBeDefined();
 

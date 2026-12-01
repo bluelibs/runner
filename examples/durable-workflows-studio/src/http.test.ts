@@ -29,7 +29,11 @@ function mockRequest(options: {
   return Object.assign(stream, {
     url: options.url,
     method: options.method,
-    headers: options.headers ?? {},
+    headers: {
+      host: "localhost:4317",
+      ...(options.method === "GET" ? {} : { "content-type": "application/json" }),
+      ...options.headers,
+    },
   });
 }
 
@@ -76,6 +80,10 @@ test("transport parses JSON bodies through the real listener", async () => {
     const request = mockRequest({
       method: "POST",
       url: "/api/executions",
+      headers: {
+        origin: "http://localhost:4317",
+        "sec-fetch-site": "same-origin",
+      },
       body: {
         workflow: "processOrder",
         input: { orderId: "ORD-T", customerId: "C", amount: 1 },
@@ -190,6 +198,13 @@ test("token gate rejects API calls without a token, allows health", async () => 
       );
       assert.equal(wrong.status, 401);
 
+      const nonStreamQuery = mockResponse();
+      await listener(
+        mockRequest({ method: "GET", url: "/api/workflows?token=secret" }),
+        nonStreamQuery.response,
+      );
+      assert.equal(nonStreamQuery.status, 401);
+
       const health = mockResponse();
       await listener(
         mockRequest({ method: "GET", url: "/api/health" }),
@@ -255,26 +270,78 @@ test("token gate accepts the bearer header and the SSE query fallback", async ()
 test("transport serves static files and falls back to index", async () => {
   const webDist = join(__dirname, "..", "web", "dist");
   await mkdir(webDist, { recursive: true });
-  const probePath = join(webDist, "__studio_probe.txt");
+  const probePath = join(webDist, "__studio_probe.html");
   await writeFile(probePath, "probe-content");
   try {
     await withStudio(async (_client, listener) => {
       const fileRequest = mockRequest({
         method: "GET",
-        url: "/__studio_probe.txt",
+        url: "/__studio_probe.html",
       });
       const fileCaptured = mockResponse();
       await listener(fileRequest, fileCaptured.response);
       assert.equal(fileCaptured.status, 200);
       assert.equal(fileCaptured.chunks.join(""), "probe-content");
+      assert.equal(
+        fileCaptured.headers["content-security-policy"],
+        "frame-ancestors 'none'",
+      );
 
       const deepRequest = mockRequest({ method: "GET", url: "/deep/link" });
       const deepCaptured = mockResponse();
       await listener(deepRequest, deepCaptured.response);
       assert.equal(deepCaptured.status, 200);
       assert.ok(deepCaptured.chunks.join("").length > 0);
+      assert.equal(
+        deepCaptured.headers["content-security-policy"],
+        "frame-ancestors 'none'",
+      );
     });
   } finally {
     await rm(probePath, { force: true });
   }
+});
+
+test("transport accepts API requests from the loopback development proxy", async () => {
+  await withStudio(async (_client, listener) => {
+    const captured = mockResponse();
+    await listener(
+      mockRequest({
+        method: "GET",
+        url: "/api/workflows",
+        headers: {
+          host: "localhost:5193",
+          origin: "http://localhost:5193",
+          "sec-fetch-site": "same-origin",
+        },
+      }),
+      captured.response,
+    );
+    assert.equal(captured.status, 200);
+  });
+});
+
+test("transport rejects unsupported request origins and API media types", async () => {
+  await withStudio(async (_client, listener) => {
+    const cases: { headers: Record<string, string>; status: number }[] = [
+      { headers: { host: "service.example" }, status: 403 },
+      { headers: { host: "localhost:99999" }, status: 403 },
+      { headers: { origin: "null" }, status: 403 },
+      { headers: { "sec-fetch-site": "cross-site" }, status: 403 },
+      { headers: { "content-type": "text/plain" }, status: 415 },
+    ];
+    for (const { headers, status } of cases) {
+      const captured = mockResponse();
+      await listener(
+        mockRequest({
+          method: "POST",
+          url: "/api/schedules/preview",
+          body: {},
+          headers,
+        }),
+        captured.response,
+      );
+      assert.equal(captured.status, status);
+    }
+  });
 });

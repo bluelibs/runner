@@ -2,6 +2,7 @@ import {
   assertAdminSecret,
   calculateUsageCost,
   createBudgetLedger,
+  createBudgetLedgerState,
   dayKey,
   defaultBudgetLedgerStorageLimits,
   hourBucket,
@@ -9,47 +10,21 @@ import {
 } from "../app/budget/budget-ledger.resource";
 
 describe("budget ledger", () => {
-  function buildState() {
-    return {
-      dayStateByDay: new Map<
-        string,
-        {
-          spentUsd: number;
-          requestCount: number;
-          stopped: boolean;
-          stopReason: string | null;
-        }
-      >(),
-      minuteWindow: { bucket: null, countsByIp: new Map<string, number>() },
-      hourWindow: { bucket: null, countsByIp: new Map<string, number>() },
-      dayWindow: { bucket: null, countsByIp: new Map<string, number>() },
-      audit: [] as Array<{
-        timestamp: string;
-        day: string;
-        ip: string;
-        queryHash: string;
-        model: string;
-        estimatedCostUsd: number;
-        actualCostUsd: number;
-        status: "ok" | "rejected";
-      }>,
-    };
-  }
-
   test("records usage cost and persists stop state", () => {
     const ledger = createBudgetLedger(
-      buildState(),
+      createBudgetLedgerState(),
       0.000001,
       { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 1 },
       { perMinute: 5, perHour: 10, perDay: 10 },
     );
 
-    const snapshot = ledger.recordUsage({
+    const snapshot = ledger.reserveSpend({
       day: "2026-03-09",
       ip: "127.0.0.1",
       query: "what is runner",
       model: "gpt-5-mini",
-      estimatedCostUsd: 0.000001,
+      projectedCostUsd: 0.000001,
+    })({
       usage: { input_tokens: 1, output_tokens: 1 },
       status: "ok",
     });
@@ -61,7 +36,7 @@ describe("budget ledger", () => {
 
   test("enforces per-minute and per-day limits", () => {
     const ledger = createBudgetLedger(
-      buildState(),
+      createBudgetLedgerState(),
       10,
       { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 1 },
       { perMinute: 1, perHour: 10, perDay: 2 },
@@ -85,7 +60,7 @@ describe("budget ledger", () => {
 
   test("counts minute-rejected requests toward hour and day limits", () => {
     const ledger = createBudgetLedger(
-      buildState(),
+      createBudgetLedgerState(),
       10,
       { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 1 },
       { perMinute: 1, perHour: 2, perDay: 2 },
@@ -128,7 +103,7 @@ describe("budget ledger", () => {
 
   test("enforces per-hour limits across minute buckets", () => {
     const ledger = createBudgetLedger(
-      buildState(),
+      createBudgetLedgerState(),
       10,
       { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 1 },
       { perMinute: 5, perHour: 2, perDay: 10 },
@@ -158,7 +133,7 @@ describe("budget ledger", () => {
 
   test("enforces per-day limits across minute buckets", () => {
     const ledger = createBudgetLedger(
-      buildState(),
+      createBudgetLedgerState(),
       10,
       { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 1 },
       { perMinute: 5, perHour: 10, perDay: 2 },
@@ -211,7 +186,7 @@ describe("budget ledger", () => {
   });
 
   test("resets window counters when the bucket changes", () => {
-    const state = buildState();
+    const state = createBudgetLedgerState();
     const ledger = createBudgetLedger(
       state,
       10,
@@ -239,7 +214,7 @@ describe("budget ledger", () => {
   });
 
   test("keeps audit history bounded", () => {
-    const state = buildState();
+    const state = createBudgetLedgerState();
     const ledger = createBudgetLedger(
       state,
       10,
@@ -252,12 +227,13 @@ describe("budget ledger", () => {
     );
 
     for (let index = 0; index < 5; index += 1) {
-      ledger.recordUsage({
+      ledger.reserveSpend({
         day: "2026-03-09",
         ip: "1.1.1.1",
         query: `query-${index}`,
         model: "gpt-5-mini",
-        estimatedCostUsd: 0,
+        projectedCostUsd: 0,
+      })({
         usage: null,
         status: "ok",
       });
@@ -268,7 +244,7 @@ describe("budget ledger", () => {
   });
 
   test("collapses excess ips into an overflow bucket instead of growing forever", () => {
-    const state = buildState();
+    const state = createBudgetLedgerState();
     const ledger = createBudgetLedger(
       state,
       10,

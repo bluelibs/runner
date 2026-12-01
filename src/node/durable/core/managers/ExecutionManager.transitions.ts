@@ -1,4 +1,5 @@
 import type { IDurableStore } from "../interfaces/store";
+import { executionRetryTimerId } from "./executionRetryTiming";
 import {
   ExecutionStatus,
   TimerStatus,
@@ -251,7 +252,10 @@ export async function scheduleExecutionRetry(params: {
 
   const delayMs = Math.pow(2, params.runningExecution.attempt) * 1000;
   const fireAt = new Date(Date.now() + delayMs);
-  const retryTimerId = `retry:${params.runningExecution.id}:${params.runningExecution.attempt}`;
+  const retryTimerId = executionRetryTimerId(
+    params.runningExecution.id,
+    params.runningExecution.attempt,
+  );
 
   await params.store.createTimer({
     id: retryTimerId,

@@ -5,6 +5,11 @@ import {
 } from "../../errors";
 import { Logger } from "../../models/Logger";
 import {
+  assertJsonPayloadLimits,
+  DEFAULT_MAX_PAYLOAD_BYTES,
+  DEFAULT_MAX_PAYLOAD_ENTRIES,
+} from "../../serializer/deserialization-limits";
+import {
   RabbitMQTransport,
   type RabbitMQTransportReconnectConfig,
 } from "../queue/rabbitmq/RabbitMQTransport";
@@ -15,6 +20,9 @@ import {
   EventLaneMessageHandler,
   IEventLaneQueue,
 } from "./types";
+
+// New envelopes leave room for the retry counter to grow.
+const RETRY_ENVELOPE_RESERVE_BYTES = 32;
 
 export interface RabbitMQEventLaneQueueConfig {
   url?: string;
@@ -85,9 +93,12 @@ export class RabbitMQEventLaneQueue implements IEventLaneQueue {
   }
 
   private decode(rawMessage: ConsumeMessage): EventLaneMessage | null {
-    const parsed = JSON.parse(
-      rawMessage.content.toString(),
-    ) as Partial<EventLaneMessage>;
+    if (rawMessage.content.length > DEFAULT_MAX_PAYLOAD_BYTES) {
+      return null;
+    }
+    const body = rawMessage.content.toString();
+    assertEventLaneEnvelopeLimits(body);
+    const parsed = JSON.parse(body) as Partial<EventLaneMessage>;
     if (!parsed || typeof parsed.id !== "string") {
       return null;
     }
@@ -165,7 +176,12 @@ export class RabbitMQEventLaneQueue implements IEventLaneQueue {
       attempts: 0,
     };
 
-    await this.transport.publish(Buffer.from(JSON.stringify(fullMessage)));
+    const body = JSON.stringify(fullMessage);
+    assertEventLaneEnvelopeLimits(
+      body,
+      DEFAULT_MAX_PAYLOAD_BYTES - RETRY_ENVELOPE_RESERVE_BYTES,
+    );
+    await this.transport.publish(Buffer.from(body));
     return id;
   }
 
@@ -210,9 +226,14 @@ export class RabbitMQEventLaneQueue implements IEventLaneQueue {
           attempts: message.attempts,
         };
 
-        await this.transport.publish(
-          Buffer.from(JSON.stringify(messageForRetry)),
-        );
+        const body = JSON.stringify(messageForRetry);
+        try {
+          assertEventLaneEnvelopeLimits(body);
+        } catch {
+          await this.nack(messageId, false);
+          return;
+        }
+        await this.transport.publish(Buffer.from(body));
         if (this.messagesById.get(messageId) === message) {
           this.messagesById.delete(messageId);
         }
@@ -233,4 +254,11 @@ export class RabbitMQEventLaneQueue implements IEventLaneQueue {
     this.messagesById.clear();
     await this.transport.dispose();
   }
+}
+
+function assertEventLaneEnvelopeLimits(
+  body: string,
+  maxBytes = DEFAULT_MAX_PAYLOAD_BYTES,
+): void {
+  assertJsonPayloadLimits(body, maxBytes, DEFAULT_MAX_PAYLOAD_ENTRIES);
 }

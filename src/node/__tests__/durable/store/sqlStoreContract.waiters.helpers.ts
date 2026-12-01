@@ -17,6 +17,43 @@ export function registerSqlWaitersContractTests(
     it("handles signal waiters, continuation transfer, and execution waiters", async () => {
       const store = await factory.createStore({ namespace: "coord-waiters" });
       try {
+        await store.saveExecution(
+          makeSqlExecution("e1", { status: ExecutionStatus.Sleeping }),
+        );
+        await store.saveExecution(
+          makeSqlExecution("closed", { status: ExecutionStatus.Cancelled }),
+        );
+        await store.saveStepResult({
+          executionId: "closed",
+          stepId: "w-closed",
+          result: { state: "waiting", signalId: "s-closed" },
+          completedAt: contractT0,
+        });
+        await store.upsertSignalWaiter({
+          executionId: "closed",
+          signalId: "s-closed",
+          stepId: "w-closed",
+          sortKey: "001",
+        });
+        await expect(
+          store.commitSignalDelivery!({
+            executionId: "closed",
+            signalId: "s-closed",
+            stepId: "w-closed",
+            stepResult: {
+              executionId: "closed",
+              stepId: "w-closed",
+              result: { state: "completed", payload: "early" },
+              completedAt: contractT0,
+            },
+            signalRecord: {
+              id: "ignored",
+              payload: "early",
+              receivedAt: contractT0,
+            },
+          }),
+        ).resolves.toBe(false);
+        expect(await store.getSignalState("closed", "s-closed")).toBeNull();
         expect(await store.peekNextSignalWaiter("e1", "sig-a")).toBeNull();
         expect(await store.takeNextSignalWaiter("e1", "sig-a")).toBeNull();
         await store.upsertSignalWaiter({
@@ -46,6 +83,15 @@ export function registerSqlWaitersContractTests(
           completedAt: contractT0,
         };
         const liveSig = { id: "sr1", payload: 1, receivedAt: contractT0 };
+        await expect(
+          store.commitSignalDelivery!({
+            executionId: "absent",
+            signalId: "s-live",
+            stepId: "w-live",
+            stepResult: { ...liveStep, executionId: "absent" },
+            signalRecord: liveSig,
+          }),
+        ).resolves.toBe(false);
         expect(
           await store.commitSignalDelivery!({
             executionId: "e1",
@@ -98,16 +144,28 @@ export function registerSqlWaitersContractTests(
           fireAt: contractT0,
           status: TimerStatus.Pending,
         });
+        const wakeup = {
+          id: "signal_resume:e1:w-live",
+          executionId: "e1",
+          type: TimerType.Retry,
+          fireAt: contractT0,
+          status: TimerStatus.Pending,
+        };
         expect(
-          await store.commitSignalDelivery!({
-            executionId: "e1",
-            signalId: "s-live",
-            stepId: "w-live",
-            stepResult: liveStep,
-            signalRecord: liveSig,
-            timerId: "wt-1",
-          }),
+          await store.commitSignalDeliveryAndWake!(
+            {
+              executionId: "e1",
+              signalId: "s-live",
+              stepId: "w-live",
+              stepResult: liveStep,
+              signalRecord: liveSig,
+              timerId: "wt-1",
+            },
+            wakeup,
+          ),
         ).toBe(true);
+        expect(await store.getExecutionTimers!("e1")).toEqual([wakeup]);
+        await store.deleteTimer(wakeup.id);
         await store.saveStepResult({
           executionId: "e1",
           stepId: "w-notimer",

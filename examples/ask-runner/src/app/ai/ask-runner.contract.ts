@@ -6,6 +6,7 @@ import type { StreamWriter } from "./openai-stream";
 export interface AskRunnerInput {
   query: string;
   ip: string;
+  signal?: AbortSignal;
 }
 
 export interface AskRunnerOutput {
@@ -28,6 +29,7 @@ export interface AskRunnerStreamResult {
 export const askRunnerInputSchema = Match.compile({
   query: String,
   ip: Match.NonEmptyString,
+  signal: Match.Optional(AbortSignal),
 });
 
 export const streamWriterSchema = Match.ObjectIncluding({
@@ -37,5 +39,6 @@ export const streamWriterSchema = Match.ObjectIncluding({
 export const streamAskRunnerInputSchema = Match.compile({
   query: String,
   ip: Match.NonEmptyString,
+  signal: Match.Optional(AbortSignal),
   writer: streamWriterSchema,
 });

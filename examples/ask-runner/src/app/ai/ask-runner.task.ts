@@ -6,10 +6,11 @@ import {
   type AskRunnerOutput,
   askRunnerInputSchema,
 } from "./ask-runner.contract";
-import { createAskRunnerMiddleware } from "./ask-runner.resilience";
-import { createOpenAiResponse } from "./ask-runner.openai";
+import { askRunnerBudgetMiddleware } from "./ask-runner.middleware";
+import { runBudgetedOpenAiCall } from "./ask-runner.openai";
 import { openAiClient } from "./openai.resource";
 import { openAiSemaphore } from "./openai-semaphore.resource";
+import { budgetLedger } from "../budget/budget-ledger.resource";
 import { appConfig } from "../config/app-config.resource";
 import { invalidQueryError } from "../errors";
 
@@ -21,36 +22,32 @@ export const askRunnerTask = r
     aiDocsPrompt,
     openAiClient,
     openAiSemaphore,
+    budgetLedger,
   })
-  .middleware(createAskRunnerMiddleware({ retry: true }))
+  .middleware([askRunnerBudgetMiddleware])
   .throws([invalidQueryError])
-  .run(
-    async (
-      { query },
-      { appConfig, aiDocsPrompt, openAiClient, openAiSemaphore },
-    ): Promise<AskRunnerOutput> => {
-      const response = await createOpenAiResponse(
-        {
-          appConfig,
-          aiDocsPrompt,
-          query,
-        },
-        { openAiClient, openAiSemaphore },
-      );
+  .run(async (input, deps): Promise<AskRunnerOutput> => {
+    return runBudgetedOpenAiCall(
+      { ...input, appConfig: deps.appConfig, aiDocsPrompt: deps.aiDocsPrompt },
+      deps,
+      async ({ client, request, signal, reportResponse }) => {
+        const response = await client.responses.create(request, { signal });
+        reportResponse(response);
 
-      const markdown = response.output_text?.trim();
-      if (!markdown) {
-        invalidQueryError.throw({
-          message: "OpenAI returned an empty answer.",
-        });
-      }
+        const markdown = response.output_text?.trim();
+        if (!markdown) {
+          throw invalidQueryError.new({
+            message: "OpenAI returned an empty answer.",
+          });
+        }
 
-      return {
-        markdown,
-        model: response.model,
-        usage: response.usage ?? null,
-        aiDocsVersion: aiDocsPrompt.version,
-      };
-    },
-  )
+        return {
+          markdown,
+          model: response.model,
+          usage: response.usage ?? null,
+          aiDocsVersion: deps.aiDocsPrompt.version,
+        };
+      },
+    );
+  })
   .build();

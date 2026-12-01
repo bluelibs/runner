@@ -24,6 +24,16 @@ export type MessageHandler<T = unknown> = (
  */
 export interface IDurableQueue {
   /**
+   * True when the transport can establish that a failed delivery still
+   * represents an authorized dispatch. Producer authentication alone does not
+   * establish delivery freshness. Defaults to false.
+   */
+  readonly canFailExecutionOnExhaustion?: boolean;
+
+  /** True when a delivery is a wake-up and must respect persisted retry timing. */
+  readonly isAdvisoryDispatch?: true;
+
+  /**
    * Enqueues a durable worker message for asynchronous delivery.
    */
   enqueue<T>(

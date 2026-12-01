@@ -226,12 +226,12 @@ describe("event-lanes: debug routing logs", () => {
       laneId: "tests.event-lanes.debug-routing.other-lane",
       profile: "worker",
       routingDecision: "lane-not-consumed-by-profile",
-      nackRequeue: true,
+      nackRequeue: false,
     });
     expect(skipLog?.data?.activeLaneIds).toEqual([lane.id]);
     expect(queue.nacks).toContainEqual({
       messageId: "inactive-msg-1",
-      requeue: true,
+      requeue: false,
     });
 
     await runtime.dispose();

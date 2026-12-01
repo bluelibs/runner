@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 
 import { createTaskHandler } from "../../../exposure/handlers/taskHandler";
+import { createMockReq } from "./requestHandlers.test.utils";
 import { Serializer } from "../../../../serializer";
 import * as multipartModule from "../../../exposure/multipart";
 import * as requestBodyModule from "../../../exposure/requestBody";
@@ -152,7 +153,7 @@ describe("taskHandler", () => {
     const serializer = new Serializer();
     jest
       .spyOn(requestBodyModule, "readJsonBody")
-      .mockResolvedValue({ ok: true, value: { input: 1 }, rawText: "" });
+      .mockResolvedValue({ ok: true, value: { input: 1 } });
 
     const res = createRes();
     const taskRunner = {
@@ -270,7 +271,7 @@ describe("taskHandler", () => {
     );
     jest
       .spyOn(requestBodyModule, "readJsonBody")
-      .mockResolvedValue({ ok: true, value: { input: 1 }, rawText: "" });
+      .mockResolvedValue({ ok: true, value: { input: 1 } });
 
     const handler = createTaskHandler({
       store: {
@@ -389,7 +390,7 @@ describe("taskHandler", () => {
     const runTask = jest.fn(async () => ({ ok: true }));
     jest
       .spyOn(requestBodyModule, "readJsonBody")
-      .mockResolvedValue({ ok: true, value: { input: 1 }, rawText: "" });
+      .mockResolvedValue({ ok: true, value: { input: 1 } });
 
     const handler = createTaskHandler({
       store: {
@@ -504,11 +505,7 @@ describe("taskHandler", () => {
     const serializer = new Serializer();
     const authorizeTaskBody = jest.fn(async () => null);
     const runTask = jest.fn(async () => ({ ok: true }));
-    jest.spyOn(requestBodyModule, "readJsonBody").mockResolvedValue({
-      ok: true,
-      value: { input: { value: 1 } },
-      rawText: serializer.stringify({ input: { value: 1 } }),
-    });
+    const rawBody = serializer.stringify({ input: { value: 1 } });
 
     const handler = createTaskHandler({
       store: createStore(TaskId.T) as any,
@@ -527,13 +524,13 @@ describe("taskHandler", () => {
       limits: undefined,
     });
 
-    await handler(createReq(ContentType.Json), createRes(), TaskId.T);
+    const req = createMockReq({
+      headers: { [ContentTypeHeader.Name]: ContentType.Json },
+      body: rawBody,
+    });
+    await handler(req, createRes(), TaskId.T);
 
-    expect(authorizeTaskBody).toHaveBeenCalledWith(
-      expect.anything(),
-      TaskId.T,
-      serializer.stringify({ input: { value: 1 } }),
-    );
+    expect(authorizeTaskBody).toHaveBeenCalledWith(req, TaskId.T, rawBody);
     expect(runTask).toHaveBeenCalledWith(
       expect.anything(),
       { value: 1 },
@@ -545,11 +542,7 @@ describe("taskHandler", () => {
     const serializer = new Serializer();
     const authorizeTaskBody = jest.fn(async () => null);
     const runTask = jest.fn(async () => ({ ok: true }));
-    jest.spyOn(requestBodyModule, "readJsonBody").mockResolvedValue({
-      ok: true,
-      value: { foo: 1 },
-      rawText: serializer.stringify({ input: { foo: 1 } }),
-    });
+    const rawBody = serializer.stringify({ foo: 1 });
 
     const handler = createTaskHandler({
       store: createStore(TaskId.T) as any,
@@ -568,13 +561,13 @@ describe("taskHandler", () => {
       limits: undefined,
     });
 
-    await handler(createReq(ContentType.Json), createRes(), TaskId.T);
+    const req = createMockReq({
+      headers: { [ContentTypeHeader.Name]: ContentType.Json },
+      body: rawBody,
+    });
+    await handler(req, createRes(), TaskId.T);
 
-    expect(authorizeTaskBody).toHaveBeenCalledWith(
-      expect.anything(),
-      TaskId.T,
-      serializer.stringify({ input: { foo: 1 } }),
-    );
+    expect(authorizeTaskBody).toHaveBeenCalledWith(req, TaskId.T, rawBody);
     expect(runTask).toHaveBeenCalledWith(
       expect.anything(),
       { foo: 1 },
@@ -590,7 +583,7 @@ describe("taskHandler", () => {
     );
     jest
       .spyOn(requestBodyModule, "readJsonBody")
-      .mockResolvedValue({ ok: true, value: { input: 1 }, rawText: "" });
+      .mockResolvedValue({ ok: true, value: { input: 1 } });
 
     const handler = createTaskHandler({
       store: {

@@ -61,7 +61,11 @@ describe("durable: WorkflowAdmissionController", () => {
     });
 
     expect(first.kind).toBe("admitted");
-    expect(blocked).toEqual({ kind: "deferred", retryAfterMs: 100 });
+    expect(blocked).toEqual({
+      kind: "deferred",
+      retryAfterMs: 100,
+      workflowAdmissionRetry: 1,
+    });
 
     const otherWorkflow = await new WorkflowAdmissionController(store).tryAdmit(
       {
@@ -132,6 +136,7 @@ describe("durable: WorkflowAdmissionController", () => {
       task,
       workflowKey: "emails",
       executionLockState: createExecutionLockState(),
+      workflowAdmissionRetry: 4,
     });
 
     expect(blocked).toEqual({ kind: "deferred", retryAfterMs: 750 });

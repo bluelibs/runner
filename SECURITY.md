@@ -4,11 +4,11 @@ BlueLibs Runner takes security reports seriously. If you discover a vulnerabilit
 
 ## Supported Versions
 
-We provide security fixes for the latest major version.
+We provide security fixes for the latest stable major version.
 
 | Version | Supported |
 | --- | --- |
-| 6.x (latest) | Yes |
+| Latest stable major | Yes |
 | 5.x | Best effort |
 | < 5.x | No |
 

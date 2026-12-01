@@ -1,12 +1,5 @@
-import {
-  ExecutionStatus,
-  MAX_QUEUED_SIGNALS_PER_KEY,
-  type Execution,
-} from "../core/types";
-import {
-  durableExecutionInvariantError,
-  durableSignalBacklogExceededError,
-} from "../../../errors";
+import { ExecutionStatus, type Execution } from "../core/types";
+import { durableExecutionInvariantError } from "../../../errors";
 import type { RedisStoreRuntime } from "./RedisStore.runtime";
 import {
   executionIndexArgs,
@@ -16,7 +9,6 @@ import { statusFlags, toRedisFlag } from "./RedisStore.executionState";
 import { commandQueueKey } from "./RedisStore.commandTimer";
 
 const SIGNAL_SET_CHANGED = "__signal_set_changed__";
-const BACKLOG_FULL_PREFIX = "__backlog_full__:";
 // A retry only happens when a brand-new signal key appears on the prior run
 // between the scan and the script, so a handful of attempts is plenty.
 const MAX_COMMIT_ATTEMPTS = 5;
@@ -77,9 +69,6 @@ const createContinuedExecutionScript = `
             return "__error__:Corrupted durable signal state"
           end
           successorState = decoded
-        end
-        if #successorState.queued + #priorState.queued > ${MAX_QUEUED_SIGNALS_PER_KEY} then
-          return "${BACKLOG_FULL_PREFIX}" .. signalId
         end
         table.insert(moves, {
           signalId = signalId,
@@ -201,16 +190,6 @@ export async function createContinuedExecution(
       signalIds,
     );
     if (outcome === SIGNAL_SET_CHANGED) continue;
-    if (
-      typeof outcome === "string" &&
-      outcome.startsWith(BACKLOG_FULL_PREFIX)
-    ) {
-      return durableSignalBacklogExceededError.throw({
-        executionId: params.successorExecution.id,
-        signalId: outcome.slice(BACKLOG_FULL_PREFIX.length),
-        limit: MAX_QUEUED_SIGNALS_PER_KEY,
-      });
-    }
     runtime.assertEvalResultNotError(outcome);
     return outcome === 1;
   }

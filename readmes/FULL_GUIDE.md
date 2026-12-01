@@ -20,10 +20,10 @@ The goal is simple: keep dependencies explicit, keep lifecycle predictable, and 
 
 Runner follows a simple support policy so teams can plan upgrades without guesswork.
 
-- **`6.x`**: actively maintained. New features, improvements, bug fixes, and documentation updates land here first.
-- **`5.x`**: LTS through **December 31, 2026**. Critical fixes and important maintenance can continue there, but new development is focused on `6.x`.
+- New features, improvements, bug fixes, and documentation updates land on the current major line first.
+- **`5.x`**: LTS through **December 31, 2026** for critical fixes and important maintenance.
 
-If you are starting a new project, use `6.x`.
+If you are starting a new project, use the latest stable release.
 If you are on `5.x`, you have a stable upgrade window through the end of 2026.
 
 See [Support & Release Policy](./ENTERPRISE.md) for the full versioning and support policy.
@@ -2229,6 +2229,7 @@ Notes:
 - `resources.cache.invalidateKeys(key | key[], options?)` fans out across cache-enabled tasks and deletes matching concrete storage keys.
 - `resources.cache.invalidateRefs(ref | ref[])` fans out across cache-enabled tasks and deletes matching entries.
 - `has()` is optional, but recommended when `undefined` can be a valid cached value.
+- Runner validates external cache hits against native Match result schemas and recomputes rejected entries. With a custom result parser, set `middleware.task.cache.with({ validateCachedResult })` to check the stored output. The predicate may return a boolean or a promise of one. Return `true` to accept the cached value. If no predicate is supplied, the task runs without using the external cache. The built-in in-memory cache keeps its original behavior.
 
 #### Default Usage
 
@@ -2373,6 +2374,7 @@ Notes:
 - When `prefix` is omitted, Runner generates an isolated per-container namespace.
 - Set an explicit `prefix` when you want multiple Node processes to share the same cache namespace and budget.
 - Redis-backed cache entries are not cleared by `runtime.dispose()`. Persistence is controlled by Redis TTLs, the chosen `prefix`, and your cache limits.
+- Redis cache reference metadata is limited to 64 KiB and 1,024 refs per entry. If an existing shared prefix might contain entries above either limit, switch all cache producers and invalidators to a fresh prefix or clear the old namespace before upgraded instances serve traffic. Oversized legacy reference records cannot confirm invalidation of the old entry.
 
 #### Custom Redis Provider Example
 
@@ -5067,9 +5069,13 @@ const viaParse = serializer.parse(payload, {
 
 ### Safety for Untrusted Payloads
 
-The default `symbolPolicy` is `allow-all` for compatibility with existing payloads.
-When deserializing untrusted data, explicitly choose `well-known-only` or `disabled`
-and restrict which types can be reconstructed:
+The default `symbolPolicy` is `well-known-only`. Use `disabled` to reject all
+symbols and `allowedTypes` to restrict the types a boundary restores.
+
+The serializer bounds JSON input to 16 MiB, checks collection structure and
+typed hydration against a 1,000,000-unit limit, and accepts BigInts with up to
+16,384 decimal digits by default. Keep these limits aligned with the payloads
+you accept at each boundary.
 
 ```typescript
 import { Serializer } from "@bluelibs/runner";
@@ -5078,10 +5084,16 @@ const serializer = new Serializer({
   symbolPolicy: "well-known-only",
   allowedTypes: ["Date", "RegExp", "Map", "Set", "Uint8Array", "BigInt"],
   maxDepth: 64,
+  maxPayloadBytes: 512 * 1024,
   maxRegExpPatternLength: 2000,
   allowUnsafeRegExp: false,
 });
 ```
+
+For existing trusted records containing global symbols, set
+`symbolPolicy: "allow-all"` on the readers of those records. Use
+`maxPayloadBytes`, `maxPayloadEntries`, and `maxBigIntDigits` to adjust the
+reader limits for trusted workloads that legitimately exceed the defaults.
 
 ### Serializer Resources in Runner
 

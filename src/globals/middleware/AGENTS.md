@@ -43,6 +43,11 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Scoped cache keys include identity namespaces. `invalidateKeys()` uses raw
   supplied keys by default; explicit `identityScope` transforms base keys.
   Semantic reference invalidation is a separate path.
+- External cache hits use native Match schemas or an explicit stored-output
+  predicate. An opaque result parser requires a predicate for external caching.
+  Rejected hits are recomputed without deleting a concurrent replacement.
+- Dynamically named local concurrency pools are released when idle. Static
+  declarations retain their limit binding for the runtime's lifetime.
 - Shared in-memory budget entries stay ordered by recency across tasks.
   Cache invalidation reuses the target list after the runtime store locks.
 - Key capacity checks prune first and retain existing keys. Cleanup timers,

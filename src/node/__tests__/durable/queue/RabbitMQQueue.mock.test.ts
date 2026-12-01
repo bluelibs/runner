@@ -76,7 +76,11 @@ describe("durable: RabbitMQQueue", () => {
 
   it("enqueues messages", async () => {
     await queue.init();
-    await queue.enqueue({ type: "execute", payload: { x: 1 }, maxAttempts: 3 });
+    await queue.enqueue({
+      type: "execute",
+      payload: { executionId: "e1" },
+      maxAttempts: 3,
+    });
     expect(channelMock.sendToQueue).toHaveBeenCalled();
   });
 
@@ -94,7 +98,15 @@ describe("durable: RabbitMQQueue", () => {
 
     const msgId = "123";
     const amqpMsg = {
-      content: Buffer.from(JSON.stringify({ id: msgId })),
+      content: Buffer.from(
+        JSON.stringify({
+          id: msgId,
+          type: "execute",
+          payload: { executionId: "e1" },
+          maxAttempts: 1,
+          createdAt: new Date().toISOString(),
+        }),
+      ),
     };
 
     await consumer?.(amqpMsg);
@@ -112,7 +124,11 @@ describe("durable: RabbitMQQueue", () => {
 
   it("throws if used before init", async () => {
     await expect(
-      queue.enqueue({ type: "execute", payload: {}, maxAttempts: 1 }),
+      queue.enqueue({
+        type: "execute",
+        payload: { executionId: "e1" },
+        maxAttempts: 1,
+      }),
     ).rejects.toThrow("Queue not initialized");
 
     await expect(queue.consume(async () => {})).rejects.toThrow(
@@ -178,7 +194,7 @@ describe("durable: RabbitMQQueue", () => {
         JSON.stringify({
           id: "attempt-msg",
           type: "execute",
-          payload: { a: 1 },
+          payload: { executionId: "e1" },
           attempts: 0,
           maxAttempts: 3,
           createdAt: new Date().toISOString(),
@@ -201,6 +217,7 @@ describe("durable: RabbitMQQueue", () => {
           msg: {
             content: Buffer;
             properties?: { headers?: Record<string, unknown> };
+            fields?: { redelivered: boolean };
           } | null,
         ) => Promise<void>)
       | undefined;
@@ -215,7 +232,7 @@ describe("durable: RabbitMQQueue", () => {
         JSON.stringify({
           id: "attempt-restart",
           type: "execute",
-          payload: { a: 1 },
+          payload: { executionId: "e1" },
           attempts: 0,
           maxAttempts: 3,
           createdAt: new Date().toISOString(),
@@ -246,6 +263,7 @@ describe("durable: RabbitMQQueue", () => {
           msg: {
             content: Buffer;
             properties?: { headers?: Record<string, unknown> };
+            fields?: { redelivered: boolean };
           } | null,
         ) => Promise<void>)
       | undefined;
@@ -260,13 +278,14 @@ describe("durable: RabbitMQQueue", () => {
         JSON.stringify({
           id: "attempt-restart",
           type: "execute",
-          payload: { a: 1 },
+          payload: { executionId: "e1" },
           attempts: 0,
           maxAttempts: 3,
           createdAt: new Date().toISOString(),
         }),
       ),
       properties: { headers: { "x-delivery-count": 1 } },
+      fields: { redelivered: true },
     });
 
     expect(restartedHandler).toHaveBeenCalledWith(
@@ -289,7 +308,16 @@ describe("durable: RabbitMQQueue", () => {
     const handle = jest.fn(async () => {});
     await queue.consume(handle);
     await consumer?.({
-      content: Buffer.from(JSON.stringify({ id: "redelivery", attempts: 0 })),
+      content: Buffer.from(
+        JSON.stringify({
+          id: "redelivery",
+          type: "resume",
+          payload: { executionId: "e1" },
+          attempts: 0,
+          maxAttempts: 3,
+          createdAt: new Date().toISOString(),
+        }),
+      ),
       fields: { redelivered: true },
     });
     expect(handle).toHaveBeenCalledWith(
@@ -298,6 +326,108 @@ describe("durable: RabbitMQQueue", () => {
         attempts: 1,
         reclaimed: true,
       }),
+    );
+  });
+
+  it("authenticates a dispatch across queue instances with the shared key", async () => {
+    const deliverySigningKey = "signed-delivery-key-for-test-only";
+    const producer = new RabbitMQQueue({
+      queueName: "test",
+      deliverySigningKey,
+    });
+    await producer.init();
+    expect(producer.canFailExecutionOnExhaustion).toBe(false);
+    expect(queue.canFailExecutionOnExhaustion).toBe(false);
+    const id = await producer.enqueue({
+      type: "resume",
+      payload: { executionId: "e1", workflowAdmissionRetry: 2 },
+      maxAttempts: 2,
+    });
+    const content: Buffer = channelMock.sendToQueue.mock.calls[0][1];
+
+    const verifyDelivery = async (
+      consumerKey: string,
+      body: Buffer = content,
+    ) => {
+      const verifier = new RabbitMQQueue({
+        queueName: "test",
+        deliverySigningKey: consumerKey,
+      });
+      await verifier.init();
+      let consume: ((message: ConsumeMessage) => Promise<void>) | undefined;
+      channelMock.consume.mockImplementation(
+        async (_queue: string, handler: typeof consume) => {
+          consume = handler;
+        },
+      );
+      const handle = jest.fn(async () => {});
+      await verifier.consume(handle);
+      await consume?.({ content: body });
+      return handle;
+    };
+
+    const accepted = await verifyDelivery(deliverySigningKey);
+    expect(accepted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id,
+        payload: { executionId: "e1", workflowAdmissionRetry: 2 },
+        attempts: 1,
+        maxAttempts: 2,
+      }),
+    );
+    const rejected = await verifyDelivery(deliverySigningKey + "different");
+    expect(rejected).not.toHaveBeenCalled();
+
+    await queue.init();
+    await queue.enqueue({
+      type: "execute",
+      payload: { executionId: "e2" },
+      maxAttempts: 1,
+    });
+    const unsignedBody: Buffer = channelMock.sendToQueue.mock.calls[1][1];
+    const unsigned = await verifyDelivery(deliverySigningKey, unsignedBody);
+    expect(unsigned).not.toHaveBeenCalled();
+  });
+
+  it("validates the dispatch's byte ceiling and timestamp before handing it to a worker", async () => {
+    await queue.init();
+    await expect(
+      queue.enqueue({
+        type: "execute",
+        payload: { executionId: "x".repeat(65536) },
+        maxAttempts: 1,
+      }),
+    ).rejects.toThrow("envelope size limit");
+    expect(channelMock.sendToQueue).not.toHaveBeenCalled();
+
+    let consume: ((message: ConsumeMessage) => Promise<void>) | undefined;
+    channelMock.consume.mockImplementation(
+      async (_queue: string, handler: typeof consume) => {
+        consume = handler;
+      },
+    );
+    const handler = jest.fn(async () => {});
+    await queue.consume(handler);
+    await consume?.({ content: Buffer.alloc(65537) });
+    await consume?.({
+      content: Buffer.from(
+        JSON.stringify({
+          id: "m1",
+          type: "execute",
+          payload: { executionId: "e1" },
+          maxAttempts: 3,
+          createdAt: "invalid date",
+        }),
+      ),
+    });
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(channelMock.nack).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires a signing key of at least 32 bytes", () => {
+    expect(() => new RabbitMQQueue({ deliverySigningKey: "short" })).toThrow(
+      "require at least 32 bytes",
     );
   });
 
@@ -369,7 +499,7 @@ describe("durable: RabbitMQQueue", () => {
         JSON.stringify({
           id: "handler-primitive",
           type: "execute",
-          payload: {},
+          payload: { executionId: "e1" },
           attempts: 0,
           maxAttempts: 1,
           createdAt: new Date().toISOString(),
@@ -409,7 +539,7 @@ describe("durable: RabbitMQQueue", () => {
         JSON.stringify({
           id: "handler-error-id",
           type: "execute",
-          payload: {},
+          payload: { executionId: "e1" },
           attempts: 0,
           maxAttempts: 1,
           createdAt: new Date().toISOString(),
@@ -486,7 +616,7 @@ describe("durable: RabbitMQQueue", () => {
 
     await configured.enqueue({
       type: "execute",
-      payload: { x: 1 },
+      payload: { executionId: "e1" },
       maxAttempts: 1,
     });
 

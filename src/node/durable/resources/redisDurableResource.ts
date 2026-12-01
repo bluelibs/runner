@@ -93,6 +93,7 @@ export const redisDurableResource = r
       isolation,
       durableLogger,
       config.redis.url,
+      config.execution?.maxAttempts,
     );
 
     const runtimeConfig: RunnerDurableRuntimeConfig = {

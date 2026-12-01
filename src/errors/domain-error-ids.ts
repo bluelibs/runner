@@ -40,6 +40,7 @@ export enum RunnerErrorId {
   DurableStepDefinition = "durable-stepDefinition",
   DurableDeterminismViolation = "durable-determinismViolation",
   DurableSignalTimeout = "durable-signalTimeout",
+  DurableSignalNotWaiting = "durable-signalNotWaiting",
   DurableSignalBacklogExceeded = "durable-signalBacklogExceeded",
   DurableScheduleConfig = "durable-scheduleConfig",
   DurableExecutionError = "durable-executionError",

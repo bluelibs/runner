@@ -10,6 +10,7 @@ import { DependencyExtractor } from "./dependency-processor/DependencyExtractor"
 import { HookEventBuffer } from "./dependency-processor/HookEventBuffer";
 import { ResourceScheduler } from "./dependency-processor/ResourceScheduler";
 import { ExecutionContextStore } from "./ExecutionContextStore";
+import type { IDependentNode } from "./utils/findCircularDependencies";
 
 /**
  * Coordinates bootstrap dependency resolution across middleware, hooks, resources, and tasks.
@@ -63,8 +64,8 @@ export class DependencyProcessor {
   /**
    * Computes and caches dependencies for all registered store items.
    */
-  async computeAllDependencies() {
-    await this.computeResourceMiddlewareDependencies();
+  async computeAllDependencies(dependencyGraph: readonly IDependentNode[]) {
+    await this.computeResourceMiddlewareDependencies(dependencyGraph);
     await this.computeTaskMiddlewareDependencies();
 
     // Compute hook dependencies before traversing resource/task dependencies.
@@ -120,20 +121,37 @@ export class DependencyProcessor {
     }
   }
 
-  private async computeResourceMiddlewareDependencies() {
-    await Promise.all(
-      Array.from(this.store.resourceMiddlewares.values()).map(
-        async (middleware) => {
-          const computedDependencies =
-            await this.dependencyExtractor.extractDependencies(
-              middleware.middleware.dependencies,
-              middleware.middleware.id,
-            );
+  private async computeResourceMiddlewareDependencies(
+    dependencyGraph: readonly IDependentNode[],
+  ) {
+    const preparations = new Map<string, Promise<void>>();
+    const prepare = (node: IDependentNode): Promise<void> => {
+      const existing = preparations.get(node.id);
+      if (existing) return existing;
 
-          middleware.computedDependencies = computedDependencies;
-          middleware.isInitialized = true;
-        },
-      ),
+      const preparation = (async () => {
+        // Extracting a dependency can initialize a resource. Prepare any
+        // middleware attached along that dependency path before extraction.
+        await Promise.all(Object.values(node.dependencies).map(prepare));
+        const middleware = this.store.resourceMiddlewares.get(node.id);
+        if (!middleware) return;
+
+        middleware.computedDependencies =
+          await this.dependencyExtractor.extractDependencies(
+            middleware.middleware.dependencies,
+            node.id,
+          );
+        middleware.isInitialized = true;
+      })();
+
+      preparations.set(node.id, preparation);
+      return preparation;
+    };
+
+    await Promise.all(
+      dependencyGraph
+        .filter((node) => this.store.resourceMiddlewares.has(node.id))
+        .map(prepare),
     );
   }
 

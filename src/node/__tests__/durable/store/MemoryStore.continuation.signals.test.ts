@@ -76,7 +76,7 @@ describe("durable: MemoryStore continuation signal backlog", () => {
     expect(await store.getSignalState("tip", "a")).toBeNull();
   });
 
-  it("refuses to overflow a successor backlog past the per-key cap", async () => {
+  it("preserves previously accepted signals even above the write limit", async () => {
     const store = new MemoryStore();
     await store.saveExecution(execution("root", ExecutionStatus.Running));
     await store.bufferSignalRecord("root", "a", record("a1", 1));
@@ -84,10 +84,11 @@ describe("durable: MemoryStore continuation signal backlog", () => {
       await store.enqueueQueuedSignalRecord("tip", "a", record(`t${index}`, 0));
     }
 
-    await expect(continueRoot(store)).rejects.toThrow("backlog");
-    expect((await store.getExecution("root"))?.status).toBe(
-      ExecutionStatus.Running,
-    );
-    expect(await store.getExecution("tip")).toBeNull();
+    await expect(continueRoot(store)).resolves.toBe(true);
+    const queued = (await store.getSignalState("tip", "a"))?.queued;
+    expect(queued).toHaveLength(MAX_QUEUED_SIGNALS_PER_KEY + 1);
+    expect(queued?.[0]?.id).toBe("t0");
+    expect(queued?.[MAX_QUEUED_SIGNALS_PER_KEY]?.id).toBe("a1");
+    expect((await store.getSignalState("root", "a"))?.queued).toEqual([]);
   });
 });

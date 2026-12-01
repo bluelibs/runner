@@ -15,6 +15,7 @@ Node topology, JWT authentication, queues, and HTTP exposure belong in `src/node
   communicator wrapping.
 - [rpcRetryCall.ts](rpcRetryCall.ts): overall call budgets and abortable retry delays.
 - [http/postFetch.ts](http/postFetch.ts) / [http/requestSignal.ts](http/requestSignal.ts): shared buffered JSON/multipart HTTP lifecycle.
+- [http/responseBody.ts](http/responseBody.ts): shared buffered response limit and Fetch body reading.
 - [http/retryAfter.ts](http/retryAfter.ts): bounded server retry-delay parsing.
 - [http/protocol.ts](http/protocol.ts): request envelopes, response envelopes,
   transport errors, rejection normalization, and envelope assertions.
@@ -27,7 +28,7 @@ Node topology, JWT authentication, queues, and HTTP exposure belong in `src/node
 
 ## Contracts To Preserve
 
-- `maxAttempts` includes the first call; the default remains three attempts. Non-idempotent callers must explicitly choose one attempt or provide deduplication.
+- `maxAttempts` includes the first call and defaults to one. Multiple attempts require explicit opt-in for idempotent or deduplicated calls.
   Numeric attempts must be positive integers and numeric delays finite/nonnegative.
 - Default retries require a `RemoteLaneTransportError` with a retryable code or
   supported HTTP status. Typed domain errors carrying `id`, caller cancellation,
@@ -37,6 +38,7 @@ Node topology, JWT authentication, queues, and HTTP exposure belong in `src/node
 - Optional `totalTimeoutMs` bounds call attempts plus delays; HTTP Retry-After supplies a minimum delay without extending that budget.
 - Caller signals cancel retry delays and prevent another attempt after cancellation.
   Retried inputs must be replayable; Node routing restricts stream/uploads to one attempt while retaining the budget.
+- Buffered HTTP response reads enforce `maxResponseBytes` before deserialization, including when an HTTP error includes a body.
 - Request rejection normalization preserves cancellation and typed error identity;
   otherwise it creates `NETWORK_ERROR` with the original cause.
 - Built-in HTTP clients reuse the signed JSON when request identity and serializer match.

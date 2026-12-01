@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SerializerLike } from "../../serializer";
+import { assertJsonPayloadLimits } from "../../serializer/deserialization-limits";
 import {
   computeEntrySize,
   type CacheEntryMetadata,
@@ -11,6 +12,10 @@ import {
   normalizeCacheKeys,
   normalizeCacheRefs,
 } from "../../globals/middleware/cache/key";
+
+// Each ref can trigger a Redis index operation during eviction.
+const MAX_REF_METADATA_BYTES = 64 * 1024;
+const MAX_REF_METADATA_ENTRIES = 1_024;
 
 export interface RedisCacheClient {
   del(...keys: string[]): Promise<unknown>;
@@ -105,6 +110,12 @@ export class RedisCache implements ICacheProvider {
     }
 
     const refs = normalizeCacheRefs(metadata?.refs);
+    const serializedRefs = JSON.stringify(refs);
+    try {
+      assertRefMetadataLimits(serializedRefs);
+    } catch {
+      return;
+    }
     const payload = this.config.serializer.stringify(value);
     const previousRefs = await this.getStoredRefs(entryId);
     const previousSize = await this.getStoredSize(entryId);
@@ -115,7 +126,7 @@ export class RedisCache implements ICacheProvider {
       entryId,
       String(entrySize),
     );
-    await this.writeStoredRefs(entryId, refs);
+    await this.config.redis.hset(this.entryRefsKey, entryId, serializedRefs);
     await this.config.redis.sadd(this.taskMembersKey, entryId);
     await this.touch(entryId);
     await this.replaceRefBindings(entryId, previousRefs, refs);
@@ -162,7 +173,7 @@ export class RedisCache implements ICacheProvider {
       }
     }
 
-    return this.removeTrackedEntries([...entryIds]);
+    return this.removeTrackedEntries([...entryIds], new Set(normalizedRefs));
   }
 
   async invalidateKeys(keys: readonly string[]): Promise<number> {
@@ -269,14 +280,6 @@ export class RedisCache implements ICacheProvider {
     );
   }
 
-  private async writeStoredRefs(entryId: string, refs: readonly string[]) {
-    await this.config.redis.hset(
-      this.entryRefsKey,
-      entryId,
-      JSON.stringify(refs),
-    );
-  }
-
   private async getStoredRefs(entryId: string): Promise<readonly string[]> {
     return normalizeStoredRefs(
       (await this.readHashValues(this.entryRefsKey, [entryId]))[0],
@@ -314,6 +317,7 @@ export class RedisCache implements ICacheProvider {
 
   private async removeTrackedEntries(
     entryIds: readonly string[],
+    requiredRefs?: ReadonlySet<string>,
   ): Promise<number> {
     const uniqueEntryIds = [...new Set(entryIds)];
 
@@ -325,12 +329,23 @@ export class RedisCache implements ICacheProvider {
       this.readStoredRefsByEntryId(uniqueEntryIds),
       this.readStoredSizesByEntryId(uniqueEntryIds),
     ]);
+    // Inverse ref sets can outlive rejected legacy metadata. Check the
+    // current entry's forward refs before acting on an inverse lookup.
+    const matchingEntryIds = requiredRefs
+      ? uniqueEntryIds.filter((entryId) =>
+          storedRefsByEntryId
+            .get(entryId)!
+            .some((ref) => requiredRefs.has(ref)),
+        )
+      : uniqueEntryIds;
+    if (matchingEntryIds.length === 0) return 0;
+
     const entryIdsByTaskToken = new Map<string, string[]>();
     const entryIdsByRefMembersKey = new Map<string, string[]>();
     const bytesRemovedByTaskToken = new Map<string, number>();
     let totalBytesRemoved = 0;
 
-    for (const entryId of uniqueEntryIds) {
+    for (const entryId of matchingEntryIds) {
       const taskToken = getTaskToken(entryId);
       const taskEntries = entryIdsByTaskToken.get(taskToken) ?? [];
       taskEntries.push(entryId);
@@ -353,14 +368,14 @@ export class RedisCache implements ICacheProvider {
       }
     }
 
-    const dataKeys = uniqueEntryIds.map((entryId) =>
+    const dataKeys = matchingEntryIds.map((entryId) =>
       this.getEntryDataKey(entryId),
     );
     const deletionOperations: Array<Promise<unknown>> = [
       this.config.redis.del(...dataKeys),
-      this.config.redis.hdel(this.entryRefsKey, ...uniqueEntryIds),
-      this.config.redis.hdel(this.entrySizesKey, ...uniqueEntryIds),
-      this.config.redis.zrem(this.globalLruKey, ...uniqueEntryIds),
+      this.config.redis.hdel(this.entryRefsKey, ...matchingEntryIds),
+      this.config.redis.hdel(this.entrySizesKey, ...matchingEntryIds),
+      this.config.redis.zrem(this.globalLruKey, ...matchingEntryIds),
     ];
 
     for (const [taskToken, taskEntryIds] of entryIdsByTaskToken) {
@@ -527,8 +542,17 @@ function normalizeStoredRefs(value: unknown) {
   }
 
   try {
+    assertRefMetadataLimits(value);
     return normalizeCacheRefs(JSON.parse(value));
   } catch {
     return [];
   }
+}
+
+function assertRefMetadataLimits(value: string): void {
+  assertJsonPayloadLimits(
+    value,
+    MAX_REF_METADATA_BYTES,
+    MAX_REF_METADATA_ENTRIES,
+  );
 }

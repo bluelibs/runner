@@ -34,6 +34,7 @@ import { HistoryCollector } from "./HistoryCollector";
 import { ClusterRecovery } from "./managers/ClusterRecovery";
 import { resolveTimerConfig } from "./timerConfig";
 import { readExistingExecutionState } from "./durable-context/state";
+import { withExecutorInputValidation } from "./taskExecutorInput";
 
 import {
   TaskRegistry,
@@ -68,6 +69,7 @@ export { DurableExecutionError } from "./utils";
  * `durable.use()` to read the per-execution `DurableContext`.
  */
 export class DurableService implements IDurableService {
+  private readonly config: DurableServiceConfig;
   private lifecycleState: "running" | "cooldown" | "disposing" | "disposed" =
     "running";
   private readonly commandManager: CommandManager;
@@ -90,7 +92,12 @@ export class DurableService implements IDurableService {
   /** Unique worker ID for distributed timer coordination */
   private readonly workerId: string;
 
-  constructor(private readonly config: DurableServiceConfig) {
+  constructor(requestedConfig: DurableServiceConfig) {
+    const config: DurableServiceConfig = {
+      ...requestedConfig,
+      taskExecutor: withExecutorInputValidation(requestedConfig.taskExecutor),
+    };
+    this.config = config;
     assertWaitPollIntervalMs(config.wait?.defaultPollIntervalMs);
     const baseLogger =
       config.logger ??
@@ -183,7 +190,8 @@ export class DurableService implements IDurableService {
       config.queue,
       config.execution?.maxAttempts ?? 3,
       {
-        processExecution: (id) => this.executionManager.processExecution(id),
+        processExecution: (id, options) =>
+          this.executionManager.processExecution(id, options),
         resolveTask: (workflowKey, version) =>
           this.taskRegistry.find(workflowKey, version),
       },
@@ -201,7 +209,8 @@ export class DurableService implements IDurableService {
       this.auditLogger,
       this.scheduleManager,
       {
-        processExecution: (id) => this.executionManager.processExecution(id),
+        processExecution: (id, options) =>
+          this.executionManager.processExecution(id, options),
         kickoffExecution: (id) => this.executionManager.recoverExecution(id),
       },
       this.logger,

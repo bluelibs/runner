@@ -46,9 +46,9 @@ We align with enterprise change management: stability, predictability, and contr
   - Major: planned, documented changes with migration guides
 
 - LTS Policy (current)
-  - Version 6.x: actively maintained
+  - The latest stable major is actively maintained
   - Version 5.x: LTS through December 31, 2026
-  - New features, improvements, and public API evolution land on 6.x first
+  - New features, improvements, and public API evolution land on the current major line first
   - 5.x receives important maintenance and critical fixes during the LTS window
 
 - Release channels

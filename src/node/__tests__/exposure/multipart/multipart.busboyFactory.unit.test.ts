@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { Serializer } from "../../../../serializer";
 
@@ -26,6 +27,67 @@ describe("multipart busboy interop branches", () => {
     const out = await promise;
     expect(factory).toHaveBeenCalledTimes(1);
     expect(out.ok).toBe(false);
+  });
+
+  it.each(["files", "fields", "fileSize", "fieldSize"] as const)(
+    "keeps all other default limits when %s is overridden",
+    async (key) => {
+      jest.resetModules();
+
+      const factory = jest.fn(() => new PassThrough());
+      jest.doMock("busboy", () => factory);
+      const { parseMultipartInput } = require("../../../exposure/multipart");
+      const req = createReq();
+      const result = parseMultipartInput(req, undefined, new Serializer(), {
+        files: undefined,
+        fields: undefined,
+        [key]: 1,
+      });
+      req.end();
+      await result;
+
+      expect(factory).toHaveBeenCalledWith({
+        headers: req.headers,
+        limits: {
+          fileSize: 20 * 1024 * 1024,
+          files: 10,
+          fields: 100,
+          fieldSize: 1024 * 1024,
+          [key]: 1,
+        },
+      });
+    },
+  );
+
+  it("detaches the parser and drains the request after a limit", async () => {
+    jest.resetModules();
+
+    const parser = new PassThrough();
+    const onParserData = jest.fn();
+    parser.on("data", onParserData);
+    jest.doMock("busboy", () => () => parser);
+    const { parseMultipartInput } = require("../../../exposure/multipart");
+
+    const req = createReq();
+    const onUnpipe = jest.fn();
+    parser.on("unpipe", onUnpipe);
+    const result = parseMultipartInput(req, undefined, new Serializer());
+
+    parser.emit("filesLimit");
+
+    expect(await result).toMatchObject({
+      ok: false,
+      response: { status: 413 },
+    });
+    expect(onUnpipe).toHaveBeenCalledWith(req, expect.anything());
+    expect(req.readableFlowing).toBe(true);
+
+    const drained = once(req, "end");
+    req.end("remaining request bytes");
+    await drained;
+
+    expect(onParserData).not.toHaveBeenCalled();
+    parser.destroy();
   });
 
   it("uses Busboy CJS export when default export is absent", async () => {

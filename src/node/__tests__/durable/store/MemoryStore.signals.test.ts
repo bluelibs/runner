@@ -1,5 +1,6 @@
 import { MemoryStore } from "../../../durable/store/MemoryStore";
 import { createSignalWaiterSortKey } from "../../../durable/core/signalWaiters";
+import { sleepingExecution } from "../helpers/DurableService.unit.helpers";
 
 describe("durable: MemoryStore signals", () => {
   it("returns null when no signal waiter exists", async () => {
@@ -253,6 +254,7 @@ describe("durable: MemoryStore signals", () => {
 
   it("commits live signal delivery atomically for an active waiter", async () => {
     const store = new MemoryStore();
+    await store.saveExecution(sleepingExecution());
     const record = {
       id: "sig-live",
       payload: { paidAt: 1 },
@@ -315,6 +317,7 @@ describe("durable: MemoryStore signals", () => {
 
   it("does not commit live signal delivery when the waiter is no longer waiting", async () => {
     const store = new MemoryStore();
+    await store.saveExecution(sleepingExecution());
 
     await store.saveStepResult({
       executionId: "e1",
@@ -351,6 +354,8 @@ describe("durable: MemoryStore signals", () => {
 
   it("does not commit live signal delivery when the step or waiter has disappeared", async () => {
     const store = new MemoryStore();
+    await store.saveExecution(sleepingExecution({ id: "missing" }));
+    await store.saveExecution(sleepingExecution());
 
     await expect(
       store.commitSignalDelivery?.({

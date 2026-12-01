@@ -33,9 +33,9 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Create execution plus idempotency claim atomically; losing a race returns the existing execution id.
 - Status-conditional saves must not overwrite a competing lifecycle transition.
 - History collection rechecks the current retention deadline after selecting due IDs; the Redis commit then compares the exact record again. A policy extension must win in either race window.
-- Continuation commits close the prior run, link the successor, and migrate queued signals together.
+- Continuation commits close the prior run, link the successor, and migrate all previously queued signals together, including legacy backlogs that exceed the enqueue cap.
 - Signal backlog remains FIFO and retains repeated identical signals; history and backlog are different records.
-- Completing a waiter must commit the step, remove the waiter, and handle its timeout consistently.
+- Completing a waiter must commit the step, remove the waiter, and handle its timeout consistently. Built-in signal delivery also writes the resume timer and its indexes in the same mutation.
 - Claimed timers and locks use owner tokens/leases; stale owners cannot renew or finalize another owner's work.
 - PostgreSQL schema creation uses one transaction and a shared advisory lock. Batch timer claims lock timer rows before conditionally inserting or taking over claims in the same transaction. SQL command FIFO/timer writes lock the target execution before queue rows. SQL adapters reuse a bounded cache of prepared SQLite statements and PostgreSQL placeholder rewrites.
 - SQLite adapters sharing an injected connection also share its transaction and read serialization.
@@ -44,8 +44,11 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Schedule cadence/payload can change, but `ScheduleUpdate` does not permit replacing its id.
 - Metadata queries use indexes without scanning payloads; cursors preserve stable ordering.
 - Memory state belongs to each instance. Preserve cloning semantics for workflow/signal/execution payloads.
-- Persistent memory snapshots are versioned and written through a temporary file plus rename.
-  They preserve single-process semantics; do not use a shared file as distributed coordination.
+- Persistent memory snapshots are versioned and atomically replaced from an exclusive,
+  owner-only staging file in a private sibling directory. The configured snapshot
+  directory must be trusted and writable only by the app user on Unix. Snapshot
+  reads apply aggregate byte and entry limits when explicitly configured. This
+  backend preserves single-process semantics.
 - Snapshot restoration must rebuild indexes and exclude transient ownership from durable restoration.
 - Redis stores close owned clients; caller-supplied clients remain caller-owned unless explicitly opted in.
 - Preserve serializer behavior, bounded signal queues, and optional-method compatibility.

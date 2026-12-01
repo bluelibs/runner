@@ -7,6 +7,7 @@ import {
 } from "../../remote-lanes/http/protocol";
 import type { buildNodeManifest } from "../upload/manifest";
 import { parseRetryAfterMs } from "../../remote-lanes/http/retryAfter";
+import { createBufferedResponse } from "../../remote-lanes/http/responseBody";
 import { encodeMultipart } from "./http-smart-client.multipart";
 import type { HttpSmartClientConfig } from "./http-smart-client.model";
 import {
@@ -44,28 +45,34 @@ function readJsonResponseBody<T>(params: {
   res: http.IncomingMessage;
   serializer: SerializerLike;
   contentType: string;
+  maxResponseBytes: number;
   onResolve: (value: T) => void;
   onReject: (error: unknown) => void;
   onResponseError: (error: unknown) => void;
 }): void {
   const { res, serializer, contentType, onResolve, onReject, onResponseError } =
     params;
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
+  const buffered = createBufferedResponse(params.maxResponseBytes);
   const statusCode = res.statusCode ?? 0;
 
-  res.on("data", (c: unknown) => {
+  const onData = (c: unknown) => {
     const chunk = Buffer.isBuffer(c) ? c : Buffer.from(String(c));
-    totalBytes += chunk.length;
-    chunks.push(chunk);
-  });
-  res.on("end", () => {
-    const text =
-      chunks.length === 1
-        ? chunks[0].toString("utf8")
-        : Buffer.concat(chunks as readonly Uint8Array[], totalBytes).toString(
-            "utf8",
-          );
+    try {
+      buffered.append(chunk);
+    } catch (error) {
+      res.off("data", onData);
+      res.off("end", onEnd);
+      onReject(error);
+      res.destroy();
+    }
+  };
+  const onEnd = () => {
+    const bytes = buffered.bytes();
+    const text = Buffer.from(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+    ).toString("utf8");
     if (!text) {
       if (statusCode >= 400) {
         onReject(
@@ -99,12 +106,15 @@ function readJsonResponseBody<T>(params: {
       }
       onReject(error);
     }
-  });
+  };
   res.on("error", onResponseError);
+  res.on("end", onEnd);
+  res.on("data", onData);
 }
 
 export async function postJson<T = any>(
   cfg: HttpSmartClientConfig,
+  maxResponseBytes: number,
   url: string,
   body: unknown,
   headersOverride?: Record<string, string>,
@@ -136,6 +146,7 @@ export async function postJson<T = any>(
         res,
         serializer,
         contentType: String(res.headers["content-type"] ?? ""),
+        maxResponseBytes,
         onResolve: resolveOnce,
         onReject: rejectOnce,
         onResponseError: (error) =>
@@ -163,7 +174,8 @@ export async function postMultipart(
   const boundary = `runner-${Date.now().toString(36)}-${Math.random()
     .toString(36)
     .slice(2)}`;
-  const body = encodeMultipart(manifestText, files, boundary);
+  const upload = encodeMultipart(manifestText, files, boundary);
+  const { body } = upload;
   const { lib, requestOptions } = prepareNodeRequest(
     cfg,
     url,
@@ -174,31 +186,51 @@ export async function postMultipart(
     await cfg.onRequest({ url, headers: requestOptions.headers });
   }
 
-  return await new Promise<{ stream: Readable; res: http.IncomingMessage }>(
-    (resolve, reject) => {
-      const { cleanup, resolveOnce, rejectOnce } = createSettledCallbacks(
-        resolve,
-        reject,
-      );
-      const req = lib.request(requestOptions, (res) =>
-        resolveOnce({ stream: res, res }),
-      );
-      req.on("error", (error) =>
-        rejectOnce(toRequestRejectionError(error, signal?.aborted ?? false)),
-      );
-      attachRequestAbort(req, cleanup, signal);
-      // Resolving with headers hands the response body to the caller.
-      req.once("close", attachRequestTimeout(req, url, cfg.timeoutMs));
-      // Upload-body failures are not network failures: reject them raw instead
-      // of routing through the request normalizer, and destroy bare so no
-      // 'error' event double-reports them.
-      body.on("error", (e) => {
-        req.destroy();
-        rejectOnce(e);
+  const { res, endUploadRequest } = await new Promise<{
+    res: http.IncomingMessage;
+    endUploadRequest: () => void;
+  }>((resolve, reject) => {
+    const { cleanup, resolveOnce, rejectOnce } = createSettledCallbacks(
+      resolve,
+      reject,
+    );
+    const req = lib.request(requestOptions, (res) => {
+      resolveOnce({
+        res,
+        endUploadRequest() {
+          if (!stopUpload()) return;
+          body.unpipe(req);
+          if (!req.destroyed) req.end();
+        },
       });
-      body.pipe(req);
-    },
-  );
+    });
+    const destroyRequest = () => req.destroy();
+    const stopUpload = () => {
+      // A cancellation from us must leave an obtained response available.
+      body.off("error", destroyRequest);
+      return upload.stop();
+    };
+    req.on("error", (error) =>
+      rejectOnce(toRequestRejectionError(error, signal?.aborted ?? false)),
+    );
+    // Resolving with headers hands the response body to the caller.
+    const detachTimeout = attachRequestTimeout(req, url, cfg.timeoutMs);
+    req.once("close", () => {
+      detachTimeout();
+      stopUpload();
+    });
+    attachRequestAbort(req, cleanup, signal);
+    // Upload-body failures are not network failures: reject them raw instead
+    // of routing through the request normalizer, and destroy bare so no
+    // 'error' event double-reports them.
+    body.on("error", destroyRequest);
+    body.on("error", rejectOnce);
+    body.pipe(req);
+  });
+  // An HTTP rejection can arrive while a producer is still supplying bytes.
+  // End the upload without destroying the response that carries the failure.
+  if ((res.statusCode ?? 0) >= 400) endUploadRequest();
+  return { stream: res, res };
 }
 
 export async function postOctetStream(
@@ -268,6 +300,7 @@ export async function postOctetStream(
 export function parseMaybeJsonResponse<T = any>(
   res: http.IncomingMessage,
   serializer: SerializerLike,
+  maxResponseBytes: number,
 ): Promise<T | Readable> {
   const contentType = String(res.headers["content-type"]);
   const statusCode = res.statusCode ?? 0;
@@ -277,6 +310,7 @@ export function parseMaybeJsonResponse<T = any>(
         res,
         serializer,
         contentType,
+        maxResponseBytes,
         onResolve: resolve,
         onReject: reject,
         onResponseError: reject,
@@ -284,17 +318,15 @@ export function parseMaybeJsonResponse<T = any>(
     });
   }
   if (statusCode >= 400) {
-    if (typeof (res as { resume?: () => void }).resume === "function") {
-      (res as { resume: () => void }).resume();
-    }
-    return Promise.reject(
-      toHttpStatusError({
-        statusCode,
-        retryAfterMs: parseRetryAfterMs(res.headers["retry-after"]),
-        statusMessage: res.statusMessage,
-        contentType,
-      }),
-    );
+    const error = toHttpStatusError({
+      statusCode,
+      retryAfterMs: parseRetryAfterMs(res.headers["retry-after"]),
+      statusMessage: res.statusMessage,
+      contentType,
+    });
+    // A rejected stream has no caller to stop an open-ended error body.
+    res.destroy();
+    return Promise.reject(error);
   }
   return Promise.resolve(res as Readable);
 }

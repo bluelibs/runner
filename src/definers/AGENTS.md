@@ -39,6 +39,8 @@ For fluent APIs, also follow [builders/AGENTS.md](builders/AGENTS.md).
   lineage's freeze behavior; do not mutate a reusable definition during a run.
 - Preserve identity symbols and original definition references when producing
   wrappers or overrides. An id string alone does not establish lineage identity.
+- Async-context values use a private key per definition. Public IDs remain
+  available for registration and transport.
 - [normalizeValidationSchema.ts](normalizeValidationSchema.ts) accepts parse-based
   schemas, Match patterns, and decorated class shorthand. Class shorthand requires
   schema metadata; parsers can transform values, so retain their returned values.

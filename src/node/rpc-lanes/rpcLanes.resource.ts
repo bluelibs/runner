@@ -3,6 +3,8 @@ import { globalResources } from "../../globals/globalResources";
 import { globalTags } from "../../globals/globalTags";
 import { rpcLanesResourceConfigSchema } from "./configSchema";
 import { enforceRpcLaneAuthReadiness } from "./rpcLanes.auth";
+import { validateRpcLaneReplayProtection } from "./rpcLanes.replay";
+import { resolveRemoteLanesMode } from "../remote-lanes/mode";
 import {
   collectRpcLaneCommunicatorResourceDependencies,
   resolveRpcLaneState,
@@ -32,6 +34,10 @@ export const rpcLanesResource = defineResource<
     logger: globalResources.logger,
     serializer: config.serializer ?? globalResources.serializer,
     ...collectRpcLaneCommunicatorResourceDependencies(config),
+    ...(resolveRemoteLanesMode(config.mode) === "network" &&
+    config.exposure?.requestReceiptStore
+      ? { requestReceiptStore: config.exposure.requestReceiptStore }
+      : {}),
   }),
   async init(config, dependencies) {
     const typedDependencies = dependencies as RpcLanesDependencies;
@@ -40,19 +46,15 @@ export const rpcLanesResource = defineResource<
     const resourceId = store.findIdByDefinition(rpcLanesResource);
     enforceRpcLaneAuthReadiness(config, resolved);
 
-    applyRpcLanesModeRouting({
+    const context = {
       config,
       resolved,
       dependencies: typedDependencies,
       resourceId,
-    });
-
-    const exposure = await startRpcLanesExposure({
-      config,
-      resolved,
-      dependencies: typedDependencies,
-      resourceId,
-    });
+    };
+    validateRpcLaneReplayProtection(context);
+    applyRpcLanesModeRouting(context);
+    const exposure = await startRpcLanesExposure(context);
 
     return toRpcLanesResourceValue(resolved, exposure, (id) =>
       store.findIdByDefinition(id),

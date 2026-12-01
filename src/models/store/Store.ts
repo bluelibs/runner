@@ -328,6 +328,7 @@ export class Store {
     if (circularDependencies.cycles.length > 0) {
       circularDependencyError.throw({ cycles: circularDependencies.cycles });
     }
+    return dependentNodes;
   }
 
   public validateEventEmissionGraph() {

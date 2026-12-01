@@ -9,6 +9,7 @@ import { genericError } from "../../../../../errors";
 import { Logger } from "../../../../../models/Logger";
 
 class TestQueue implements IDurableQueue {
+  public canFailExecutionOnExhaustion = true;
   public handler: MessageHandler<unknown> | null = null;
   public ackCalls: string[] = [];
   public nackCalls: Array<{ id: string; requeue?: boolean }> = [];
@@ -160,7 +161,7 @@ describe("durable: DurableWorker", () => {
       });
 
       expect(processExecution).toHaveBeenCalledWith("e1", {
-        waitForLease: reclaimed === true,
+        waitForLease: true,
       });
       expect(queue.ackCalls).toEqual([]);
       expect(queue.nackCalls).toEqual([{ id: "m1", requeue: true }]);
@@ -250,6 +251,26 @@ describe("durable: DurableWorker", () => {
     });
   });
 
+  it("drops an exhausted wake-up without treating it as execution authority", async () => {
+    const queue = new TestQueue();
+    queue.canFailExecutionOnExhaustion = false;
+    const { service, failExecutionDeliveryExhausted } = createService({
+      processExecution: async () => {
+        throw genericError.new({ message: "processor unavailable" });
+      },
+    });
+    const worker = new DurableWorker(service, queue, createSilentLogger());
+    await worker.start();
+
+    await queue.handler?.({
+      ...message({ executionId: "e1" }, "resume"),
+      attempts: 1,
+    });
+
+    expect(queue.nackCalls).toEqual([{ id: "m1", requeue: false }]);
+    expect(failExecutionDeliveryExhausted).not.toHaveBeenCalled();
+  });
+
   it("requeues exhausted messages when terminalization fails", async () => {
     const queue = new TestQueue();
     const { service, failExecutionDeliveryExhausted } = createService({
@@ -310,12 +331,6 @@ describe("durable: DurableWorker", () => {
     const { service, failExecutionDeliveryExhausted } = createService();
 
     const worker = new DurableWorker(service, queue, createSilentLogger());
-    jest
-      .spyOn(
-        worker as never as { handleMessage: () => Promise<void> },
-        "handleMessage",
-      )
-      .mockRejectedValue(genericError.new({ message: "boom" }));
     await worker.start();
 
     await queue.handler?.({
@@ -355,12 +370,12 @@ describe("durable: DurableWorker", () => {
     expect(processExecution).not.toHaveBeenCalled();
     expect(queue.ackCalls).toEqual([]);
     expect(queue.nackCalls).toEqual([
-      { id: "m1", requeue: true },
-      { id: "m1", requeue: true },
+      { id: "m1", requeue: false },
+      { id: "m1", requeue: false },
     ]);
   });
 
-  it("ignores non-execution message types", async () => {
+  it("processes schedule messages", async () => {
     const queue = new TestQueue();
     const { service, processExecution } = createService();
 
@@ -374,7 +389,7 @@ describe("durable: DurableWorker", () => {
     expect(queue.ackCalls).toEqual(["m1"]);
   });
 
-  it("nacks unsupported message types instead of dropping them", async () => {
+  it("rejects unsupported dispatch types before invoking the processor", async () => {
     const queue = new TestQueue();
     const { service, processExecution } = createService();
 
@@ -386,7 +401,7 @@ describe("durable: DurableWorker", () => {
 
     expect(processExecution).not.toHaveBeenCalled();
     expect(queue.ackCalls).toEqual([]);
-    expect(queue.nackCalls).toEqual([{ id: "m1", requeue: true }]);
+    expect(queue.nackCalls).toEqual([{ id: "m1", requeue: false }]);
   });
 
   it("stops the active queue consumer when the worker stops", async () => {

@@ -11,6 +11,9 @@ export default defineConfig({
   },
   server: {
     port: 5193,
+    headers: {
+      "Content-Security-Policy": "frame-ancestors 'none'",
+    },
     proxy: {
       "/api": "http://127.0.0.1:4317",
     },

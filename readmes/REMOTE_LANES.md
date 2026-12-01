@@ -393,6 +393,10 @@ For production, swap `MemoryEventLaneQueue` for `RabbitMQEventLaneQueue`. It sup
 - `reconnect`: connection/channel recovery policy for broker drops
 - `queue.deadLetter`: dead-letter policy wiring on queue declaration
 
+RabbitMQ event envelopes are limited to 16 MiB of UTF-8, including payload,
+context, and envelope metadata. Enqueue reserves a small amount of space for
+the retry counter. A retry that cannot fit is settled without requeueing.
+
 ```typescript
 import { RabbitMQEventLaneQueue } from "@bluelibs/runner/node";
 
@@ -588,17 +592,17 @@ sequenceDiagram
 
 ### Retry Policy
 
-RPC calls retain three total attempts by default. A lost response can follow a successful remote execution, so repeating a call can duplicate its effects. Non-idempotent callers must set `retry: { maxAttempts: 1 }` explicitly or protect calls with application-level deduplication.
+RPC calls make one attempt by default. A lost response can follow a successful remote execution. Set a higher `retry.maxAttempts` for operations that are idempotent or have application-level deduplication. A catalog lane that serves idempotent lookups can opt in.
 
 ```typescript
 const topology = r.rpcLane.topology({
   profiles: { api: { serve: [] } },
   bindings: [
     {
-      lane: billingLane,
-      communicator: billingCommunicator,
+      lane: catalogLane,
+      communicator: catalogCommunicator,
       retry: {
-        maxAttempts: 3, // default; use 1 for effects unsafe to repeat
+        maxAttempts: 3, // for idempotent catalog lookups
         totalTimeoutMs: 5_000, // all attempts and delays share this budget
         delayMs: 250, // fixed delay, or (attempt, error) => ms
         // retryIf: (error) => ..., // custom classifier
@@ -611,10 +615,10 @@ const topology = r.rpcLane.topology({
 Rules:
 
 - Retries apply in `network` mode only, to lane-routed (non-served) calls.
-- The default classifier retries connection failures and client timeouts, plus HTTP 408/429/502/503/504 responses.
+- The default classifier retries connection failures, client timeouts, and transport-level `HTTP_ERROR` failures with HTTP status 408, 429, 502, 503, or 504. Structured receipt failures terminate the call under the default classifier, including `503 RPC_RECEIPT_UNAVAILABLE` and both `409` receipt responses.
 - Typed domain errors, other 4xx/5xx statuses, and malformed responses are never retried by default because the server returned a definitive answer; repeating the call is a business decision. Caller aborts are a separate, non-response cancellation condition and are also never retried by default. Use task middleware (`retry`, `circuitBreaker`, `fallback`) for response failures that need business-aware retries.
 - The default delay is exponential backoff with jitter starting at 100ms.
-- `maxAttempts` includes the first attempt and defaults to `3`. The default remains unchanged. Set `retry: { maxAttempts: 1 }` for operations unsafe to repeat without deduplication.
+- `maxAttempts` includes the first attempt and defaults to `1`. Existing bindings that rely on automatic retries can restore them by setting `maxAttempts` explicitly.
 - Client `timeoutMs` limits each buffered HTTP attempt, including JSON and browser multipart uploads. Optional `retry.totalTimeoutMs` limits the entire communicator call across attempts and delays; it is a positive integer up to `2147483647` milliseconds. Without it, the policy adds no overall deadline. Caller cancellation interrupts the call budget and retry delays.
 - HTTP `Retry-After` on transport errors sets a minimum retry delay: Runner waits for the larger of that value and `delayMs`. The overall budget still applies.
 - A budget rejects even if a custom communicator ignores its signal, but it cannot undo work already running remotely. For smart-client stream responses, the call budget ends when the response stream is returned; stream consumption needs its own cancellation policy.
@@ -624,7 +628,7 @@ single transport attempt, because an upload source may already be consumed. The 
 When using `createRetryingRpcLaneCommunicator` directly, use `maxAttempts: 1`
 for non-replayable inputs such as streams.
 
-Timeout caveat: a timed-out call may still have executed server-side, so retrying it can duplicate non-idempotent effects. Narrow `retryIf` for such tasks, or design the remote task to be idempotent.
+Built-in HTTP clients cap buffered responses at 16 MiB. Set `maxResponseBytes` on the client or on `r.rpcLane.httpClient(...)` to change this limit. Oversized responses fail with `RESPONSE_TOO_LARGE` before deserialization. Node streams returned directly to the caller have their own consumption policy.
 
 ## Common Patterns
 
@@ -704,7 +708,7 @@ Keep responsibilities clearly separated:
 **Transport-level (lane binding + broker config):**
 
 - Event lanes: `maxAttempts` + `retryDelayMs` at the lane binding level control retry budget before final failure
-- RPC lanes: `retry` at the binding level controls sync-call retries (default 3 attempts; the classifier selects transport failures). There is no DLQ for synchronous calls — the last error is thrown to the caller
+- RPC lanes: `retry` at the binding level controls sync-call retries (one attempt by default; the classifier selects transport failures when retries are enabled). There is no DLQ for synchronous calls — the last error is thrown to the caller
 - DLQ behavior is **broker/queue-policy owned**
 - Runner settles final consumer failure with `nack(false)` — it does **not** manually publish to a DLQ queue
 - If your queue has no dead-letter configuration, a final `nack(false)` discards the message per broker behavior
@@ -815,11 +819,11 @@ This enables Event Lanes routing diagnostics. Look for these entries:
 | -------------------------------- | ------------------------------------------------------------------------ |
 | `event-lanes.enqueue`            | Event was intercepted and enqueued to the lane's queue                   |
 | `event-lanes.relay-emit`         | Consumer dequeued and re-emitted the event locally                       |
-| `event-lanes.skip-inactive-lane` | Event's lane is not consumed by the active profile (nacked with requeue) |
+| `event-lanes.skip-inactive-lane` | The delivery's lane is inactive on this queue (nacked without requeue) |
 
 Enqueue and relay entries include the same `messageId` for correlation.
 
-If you see `skip-inactive-lane`, your active profile likely doesn't include the lane in its `consume` list.
+If you see `skip-inactive-lane`, check that every worker sharing the broker queue has the same lane bindings and consumes every lane routed there.
 
 ## Pros and Cons by Mode
 
@@ -899,9 +903,10 @@ Binding auth (JWT):
 - Supported modes: `none`, `jwt_hmac`, `jwt_asymmetric`.
 - `local-simulated` enforces auth when configured (it does not bypass lane JWT checks).
 - Lane JWTs are target-bound and time-bound: Runner signs lane id, capability, target kind/id, payload hash, `iat`, and `exp`.
+- Signed RPC requests bind the original JSON body and async-context header separately. Upgrade signed RPC peers together. For raw and multipart task uploads, use exposure-level HTTP authentication on a dedicated lane without binding-level JWT auth. See [the HTTP policy](REMOTE_LANES_HTTP_POLICY.md#authentication) for the wire format.
 - RPC tokens default to `tokenTtlMs: 60_000`. Queued event tokens use `messageTtlMs`, then an explicitly configured `tokenTtlMs`, then a 24-hour default. `messageTtlMs` must be a positive safe integer in milliseconds. For example, `auth: { secret: process.env.LANE_SECRET, messageTtlMs: 3_600_000 }` permits an hour of queue backlog and retries. This token lifetime is separate from RabbitMQ `queue.messageTtl`, which controls broker retention.
 - Choose queued token lifetime for the longest expected backlog/retry window and retain verification keys for that period when rotating them. Longer validity also permits longer replay of a captured envelope. Expiry remains enforced; already issued expired tokens are not extended by changing configuration.
-- Runner validates lane JWT signature and claims on each receive path. It does not keep a replay cache, so the same unexpired token remains valid until it expires.
+- Runner validates lane JWT signature and claims on each receive path. An unexpired token remains usable for its bound request unless the receiving RPC binding requires a durable receipt.
 - Event-lane consumers reject permanent poison immediately (`nack(false)`) for invalid auth, unknown events, wrong-lane events, and payload parse/deserialization failures.
 - For asymmetric mode (`jwt_asymmetric`), producers sign with **private keys**, consumers verify with **public keys**.
 - This principle is identical for RPC and Event Lanes.
@@ -997,6 +1002,34 @@ eventLanesResource.with({
 - Event lane `asyncContexts` allowlist still applies in `local-simulated` (default `[]`, so no implicit forwarding).
 - RPC lane `asyncContexts` allowlist still applies in `local-simulated` (default `[]`, so no implicit forwarding).
 - RPC-routed task middleware still follows the same filter rules in `local-simulated`: caller-side middleware is skipped by default, but `identityChecker` and therefore `subtree.tasks.identity` remain enforced.
+
+### Replay Protection for Signed RPC
+
+Set `replayProtection: true` on a JWT-authenticated RPC binding in both producer
+and receiver topologies. Configure `exposure.http` on each serving profile.
+Supply your own registered `exposure.requestReceiptStore` resource implementing
+`RpcLaneRequestReceiptStore` from `@bluelibs/runner/node`. All receiver replicas
+for a deployment share the same durable receipt namespace.
+
+Each logical call signs a fresh request ID alongside its JSON body and forwarded
+context. Transport retries reuse that ID. A receiver verifies HTTP authorization,
+the lane signature, and the request digest. It then atomically claims admission
+before deserializing the body or executing the task or event. The store checks
+the signed five-minute request window using its own clock and
+permits up to 30 seconds of sender clock lead. The JWT validity window also
+applies.
+
+The first durable claim lets the call proceed. A repeated request returns
+`409 RPC_REQUEST_DUPLICATE`. Reusing an ID for a different authenticated target
+or digest returns `409 RPC_REQUEST_ID_CONFLICT`. A receipt-store failure returns
+`503 RPC_RECEIPT_UNAVAILABLE`. Store the claim for the full request window even
+if the worker fails or stops. A timeout or duplicate response can leave the task's
+business outcome unknown. Use application-level reconciliation if the caller
+needs to recover its result.
+
+Replay protection applies to network-mode RPC. RPC bindings that omit it rely
+on the application's own idempotency if retries are enabled. Queued Event Lanes continue to accept broker
+redeliveries.
 
 ## Migration Notes (v6)
 

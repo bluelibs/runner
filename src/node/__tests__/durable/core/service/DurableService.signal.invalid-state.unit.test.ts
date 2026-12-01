@@ -1,3 +1,4 @@
+import { durableSignalNotWaitingError } from "../../../../../errors";
 import { defineEvent, Match, r } from "../../../../..";
 import { DurableService } from "../../../../durable/core/DurableService";
 import {
@@ -159,16 +160,11 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 1 }),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
     await expect(
       store.peekNextSignalWaiter?.("e1", "paid"),
     ).resolves.toBeNull();
-    await expect(store.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 1 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 1 } })],
-    });
+    await expect(store.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("drops stale waiters when signal() finds a waiter whose state points at a different signal", async () => {
@@ -189,19 +185,14 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 1 }),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
     await expect(
       store.peekNextSignalWaiter?.("e1", "paid"),
     ).resolves.toBeNull();
-    await expect(store.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 1 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 1 } })],
-    });
+    await expect(store.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
-  it("buffers signals for waiting steps that were persisted without a waiter index", async () => {
+  it("rejects signals for waiting steps that were persisted without a waiter index", async () => {
     const { store, service } = await signalSetup();
 
     await store.saveStepResult({
@@ -213,13 +204,8 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 1 }),
-    ).resolves.toBeUndefined();
-    await expect(store.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 1 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 1 } })],
-    });
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
+    await expect(store.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("drops stale indexed waiters when signal() finds a non-waiting step state", async () => {
@@ -240,16 +226,11 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 2 }),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
     await expect(
       store.peekNextSignalWaiter?.("e1", "paid"),
     ).resolves.toBeNull();
-    await expect(store.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 2 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 2 } })],
-    });
+    await expect(store.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("drops stale indexed waiters when signal() finds an unparseable step state", async () => {
@@ -270,16 +251,11 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 3 }),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
     await expect(
       store.peekNextSignalWaiter?.("e1", "paid"),
     ).resolves.toBeNull();
-    await expect(store.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 3 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 3 } })],
-    });
+    await expect(store.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("throws when signal() payload does not satisfy payloadSchema", async () => {
@@ -388,7 +364,7 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
     );
   });
 
-  it("signal buffers when an indexed waiter points at an invalid signal step state payload", async () => {
+  it("signal rejects signals when an indexed waiter points at an invalid signal step state payload", async () => {
     const { store, queue, service } = await signalSetup();
 
     await store.saveStepResult({
@@ -412,20 +388,15 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 2 }),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
     expect(queue!.enqueued).toEqual([]);
     await expect(
       store.peekNextSignalWaiter?.("e1", "paid"),
     ).resolves.toBeNull();
-    await expect(store.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 2 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 2 } })],
-    });
+    await expect(store.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
-  it("signal buffers when a matching waiting signal step carries a different signalId", async () => {
+  it("signal rejects signals when a matching waiting signal step carries a different signalId", async () => {
     const { store, service } = await signalSetup();
 
     await store.saveStepResult({
@@ -443,16 +414,11 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 2 }),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
     await expect(
       store.peekNextSignalWaiter?.("e1", "paid"),
     ).resolves.toBeNull();
-    await expect(store.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 2 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 2 } })],
-    });
+    await expect(store.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
   it("skips an invalid base signal waiter and delivers to the next valid waiter", async () => {
@@ -545,7 +511,7 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
     ).resolves.toBeNull();
   });
 
-  it("buffers when invalid base signal payloads were persisted without a waiter index", async () => {
+  it("rejects signals when invalid base signal payloads were persisted without a waiter index", async () => {
     const base = new MemoryStore();
     const service = new DurableService({
       store: createBareStore(base, {
@@ -564,16 +530,11 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 1 }),
-    ).resolves.toBeUndefined();
-    await expect(base.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 1 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 1 } })],
-    });
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
+    await expect(base.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
-  it("signal buffers indexed payloads when no waiter index exists", async () => {
+  it("signal rejects signals for indexed payloads when no waiter index exists", async () => {
     const base = new MemoryStore();
     const service = new DurableService({
       store: createBareStore(base, {
@@ -598,16 +559,11 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
 
     await expect(
       service.signal("e1", Paid, { paidAt: 2 }),
-    ).resolves.toBeUndefined();
-    await expect(base.getSignalState("e1", "paid")).resolves.toEqual({
-      executionId: "e1",
-      signalId: "paid",
-      queued: [expect.objectContaining({ payload: { paidAt: 2 } })],
-      history: [expect.objectContaining({ payload: { paidAt: 2 } })],
-    });
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
+    await expect(base.getSignalState("e1", "paid")).resolves.toBeNull();
   });
 
-  it("queues signals when no waiter exists and legacy waiter scanning finds nothing", async () => {
+  it("rejects signals when no waiter exists and legacy waiter scanning finds nothing", async () => {
     const base = new MemoryStore();
     const queue = new SpyQueue();
     const service = new DurableService({
@@ -619,25 +575,11 @@ describe("durable: DurableService - signals invalid state and direct resume", ()
     });
 
     await base.saveExecution(sleepingExecution());
-    await service.signal("e1", Paid, { paidAt: 9 });
+    await expect(
+      service.signal("e1", Paid, { paidAt: 9 }),
+    ).rejects.toMatchObject({ id: durableSignalNotWaitingError.id });
 
-    expect(await base.getSignalState!("e1", "paid")).toEqual(
-      expect.objectContaining({
-        executionId: "e1",
-        signalId: "paid",
-        history: [
-          expect.objectContaining({
-            payload: { paidAt: 9 },
-            receivedAt: expect.any(Date),
-          }),
-        ],
-        queued: [
-          expect.objectContaining({
-            payload: { paidAt: 9 },
-          }),
-        ],
-      }),
-    );
+    expect(await base.getSignalState!("e1", "paid")).toBeNull();
     expect(queue.enqueued).toEqual([]);
   });
 

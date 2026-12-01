@@ -35,10 +35,3 @@ export function buildSystemPrompt(aiDocsContent: string): string {
     PROMPT_MARKERS.end,
   ].join("\n");
 }
-
-export function estimateTokenCount(
-  text: string,
-  charsPerToken: number,
-): number {
-  return Math.ceil(text.length / charsPerToken);
-}

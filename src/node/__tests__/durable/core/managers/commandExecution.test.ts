@@ -1,5 +1,9 @@
 import { commandFixture } from "./command.helpers";
 import { cancellationError } from "../../../../../errors";
+import {
+  EXECUTION_PAUSED_ABORT_REASON,
+  throwDurablePauseInterruption,
+} from "../../../../durable/core/pauseInterruption";
 import { SuspensionSignal } from "../../../../durable/core/interfaces/context";
 import type { IDurableContext } from "../../../../durable/core/interfaces/context";
 import { createExecutionLockState } from "../../../../durable/core/managers/ExecutionManager.locking";
@@ -11,8 +15,7 @@ describe("owned command execution", () => {
     const f = await commandFixture(async (d) => {
       await d.step("effect", async () => ++calls);
       await d.replaceState({ n: 4 });
-      if (++attempts === 1)
-        throw cancellationError.new({ reason: "Execution paused" });
+      if (++attempts === 1) throwDurablePauseInterruption();
       return d.getState();
     });
     await f.enqueue();
@@ -26,6 +29,17 @@ describe("owned command execution", () => {
     expect(await f.store.getCommand("request")).toMatchObject({
       result: { n: 4 },
     });
+  });
+
+  it("records an ordinary cancellation error as a command failure", async () => {
+    const f = await commandFixture(async () => {
+      throw cancellationError.new({ reason: EXECUTION_PAUSED_ABORT_REASON });
+    });
+    await f.enqueue();
+
+    await f.manager.drain(f.execution, f.workflow, f.store, f.lock);
+
+    expect((await f.store.getCommand("request"))?.status).toBe("failed");
   });
 
   it("parks paused requests and rejects closed, missing and undeclared targets", async () => {
@@ -120,7 +134,7 @@ describe("owned command execution", () => {
     await f.manager.drain(f.execution, f.workflow, f.store, f.lock);
     expect((await f.store.getNextCommand("run"))?.id).toBe("suspended");
     const abort = new AbortController();
-    abort.abort("Execution paused");
+    abort.abort(EXECUTION_PAUSED_ABORT_REASON);
     jest
       .spyOn(f.cancellation, "registerAttemptCancellation")
       .mockResolvedValueOnce({ signal: abort.signal, stop() {} });

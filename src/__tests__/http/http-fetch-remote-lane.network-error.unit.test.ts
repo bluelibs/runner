@@ -65,14 +65,15 @@ describe("http-fetch-remote-lane.resource - network errors", () => {
       _url: unknown,
       init: { signal?: AbortSignal },
     ) => ({
-      text: () =>
-        new Promise((_resolve, reject) => {
+      body: new ReadableStream({
+        start(controller) {
           init.signal?.addEventListener("abort", () => {
-            const error = new Error("The operation was aborted.");
-            error.name = "AbortError";
-            reject(error);
+            controller.error(
+              new DOMException("The operation was aborted.", "AbortError"),
+            );
           });
-        }),
+        },
+      }),
     })) as unknown as typeof fetch;
     const client = createExposureFetch({
       baseUrl: "http://api",
@@ -93,10 +94,13 @@ describe("http-fetch-remote-lane.resource - network errors", () => {
       _url: unknown,
       init: { signal?: AbortSignal },
     ) => ({
-      text: () =>
-        new Promise<string>((_resolve, reject) => {
-          init.signal?.addEventListener("abort", () => reject(bodyFailure));
-        }),
+      body: new ReadableStream({
+        start(controller) {
+          init.signal?.addEventListener("abort", () =>
+            controller.error(bodyFailure),
+          );
+        },
+      }),
     })) as unknown as typeof fetch;
     const client = createExposureFetch({
       baseUrl: "http://api",
@@ -117,10 +121,14 @@ describe("http-fetch-remote-lane.resource - network errors", () => {
       status: 400,
       statusText: "Bad Request",
       headers: { get: () => "text/plain" },
-      text: () =>
-        new Promise<string>((resolve) => {
-          init.signal?.addEventListener("abort", () => resolve("bad request"));
-        }),
+      body: new ReadableStream({
+        start(controller) {
+          init.signal?.addEventListener("abort", () => {
+            controller.enqueue(new TextEncoder().encode("bad request"));
+            controller.close();
+          });
+        },
+      }),
     })) as unknown as typeof fetch;
     const client = createExposureFetch({
       baseUrl: "http://api",
@@ -145,10 +153,14 @@ describe("http-fetch-remote-lane.resource - network errors", () => {
       status: 200,
       statusText: "OK",
       headers: { get: () => "application/json" },
-      text: () =>
-        new Promise<string>((resolve) => {
-          init.signal?.addEventListener("abort", () => resolve("not-json"));
-        }),
+      body: new ReadableStream({
+        start(controller) {
+          init.signal?.addEventListener("abort", () => {
+            controller.enqueue(new TextEncoder().encode("not-json"));
+            controller.close();
+          });
+        },
+      }),
     })) as unknown as typeof fetch;
     const client = createExposureFetch({
       baseUrl: "http://api",

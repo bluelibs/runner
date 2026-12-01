@@ -186,14 +186,21 @@ test("waitForSignalCheckpoint polls until the requested signal wait appears", as
         calls += 1;
 
         if (calls === 1) {
-          return { steps: [{ result: null }] };
+          return {
+            execution: { status: "running" },
+            steps: [{ result: { state: "waiting", signalId: ReviewDecision.id } }],
+          };
         }
 
         if (calls === 2) {
-          return { steps: [{ result: { state: "waiting", signalId: "other" } }] };
+          return {
+            execution: { status: "sleeping" },
+            steps: [{ result: { state: "waiting", signalId: "other" } }],
+          };
         }
 
         return {
+          execution: { status: "sleeping" },
           steps: [{ result: { state: "waiting", signalId: ReviewDecision.id } }],
         };
       },

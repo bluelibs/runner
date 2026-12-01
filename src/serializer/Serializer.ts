@@ -49,6 +49,15 @@ import {
 } from "./field-metadata";
 import { isClassConstructor } from "../tools/typeChecks";
 import { createEsSerializerFieldDecorator } from "./decorators";
+import {
+  assertJsonPayloadLimits,
+  DEFAULT_MAX_BIGINT_DIGITS,
+  DEFAULT_MAX_PAYLOAD_BYTES,
+  DEFAULT_MAX_PAYLOAD_ENTRIES,
+  normalizeDeserializationLimit,
+  trustedSnapshotRead,
+  TypedPayloadBudget,
+} from "./deserialization-limits";
 
 const GRAPH_VERSION = 1;
 const DEFAULT_MAX_DEPTH = 1000;
@@ -226,6 +235,9 @@ export class Serializer {
   private readonly allowUnsafeRegExp: boolean;
   /** Disallowed keys that can lead to prototype pollution */
   private readonly unsafeKeys: ReadonlySet<string>;
+  private readonly maxPayloadBytes: number | undefined;
+  private readonly maxPayloadEntries: number | undefined;
+  private readonly maxBigIntDigits: number;
 
   constructor(options: SerializerOptions = {}) {
     this.indent = options.pretty ? 2 : undefined;
@@ -236,6 +248,19 @@ export class Serializer {
     );
     this.allowUnsafeRegExp = options.allowUnsafeRegExp ?? false;
     this.unsafeKeys = DEFAULT_UNSAFE_KEYS;
+    this.maxPayloadBytes = normalizeDeserializationLimit(
+      options.maxPayloadBytes,
+      "maxPayloadBytes",
+    );
+    this.maxPayloadEntries = normalizeDeserializationLimit(
+      options.maxPayloadEntries,
+      "maxPayloadEntries",
+    );
+    this.maxBigIntDigits =
+      normalizeDeserializationLimit(
+        options.maxBigIntDigits,
+        "maxBigIntDigits",
+      ) ?? DEFAULT_MAX_BIGINT_DIGITS;
 
     this.typeRegistry = new TypeRegistry({
       allowedTypes: options.allowedTypes ? new Set(options.allowedTypes) : null,
@@ -243,7 +268,7 @@ export class Serializer {
         maxPatternLength: this.maxRegExpPatternLength,
         allowUnsafe: this.allowUnsafeRegExp,
       },
-      symbolPolicy: options.symbolPolicy ?? SymbolPolicy.AllowAll,
+      symbolPolicy: options.symbolPolicy ?? SymbolPolicy.WellKnownOnly,
     });
 
     this.runtimeOptions = {
@@ -351,11 +376,28 @@ export class Serializer {
     payload: string,
     options?: SerializerDeserializeOptions,
   ): T {
+    const snapshotDefault = options?.[trustedSnapshotRead]
+      ? Infinity
+      : undefined;
+    const maxPayloadEntries =
+      this.maxPayloadEntries ?? snapshotDefault ?? DEFAULT_MAX_PAYLOAD_ENTRIES;
+    assertJsonPayloadLimits(
+      payload,
+      this.maxPayloadBytes ?? snapshotDefault ?? DEFAULT_MAX_PAYLOAD_BYTES,
+      maxPayloadEntries,
+    );
     const parsed = parseJsonPayload(payload);
     const schema = normalizeSchemaOption(options?.schema);
+    const deserializerOptions = {
+      ...this.runtimeOptions,
+      typedPayloadBudget: new TypedPayloadBudget(
+        maxPayloadEntries,
+        this.maxBigIntDigits,
+      ),
+    };
 
     if (!isGraphPayload(parsed)) {
-      const deserialized = deserializeLegacy(parsed, 0, this.runtimeOptions);
+      const deserialized = deserializeLegacy(parsed, 0, deserializerOptions);
       return parseWithSchema(deserialized, schema) as T;
     }
 
@@ -370,7 +412,7 @@ export class Serializer {
       parsed.root,
       context,
       0,
-      this.runtimeOptions,
+      deserializerOptions,
     );
 
     return parseWithSchema(deserialized, schema) as T;

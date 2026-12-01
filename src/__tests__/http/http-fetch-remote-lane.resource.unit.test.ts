@@ -34,7 +34,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
     const stubFetch: typeof fetch = (async (url: any, init: any) => {
       calls.push({ url, init });
       return {
-        text: async () => JSON.stringify({ ok: true, result: 42 }),
+        body: new Response(JSON.stringify({ ok: true, result: 42 })).body,
       } as Response;
     }) as unknown as typeof fetch;
 
@@ -61,8 +61,9 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
   it("createExposureFetch: event() throws with message and with default fallback", async () => {
     // First, with explicit error message
     const fetchErrMsg: typeof fetch = (async () => ({
-      text: async () =>
+      body: new Response(
         JSON.stringify({ ok: false, error: { message: "boom" } }),
+      ).body,
     })) as unknown as typeof fetch;
     const c1 = createExposureFetch({
       baseUrl: "http://api",
@@ -73,7 +74,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
 
     // Then, with default message fallback
     const fetchNoMsg: typeof fetch = (async () => ({
-      text: async () => JSON.stringify({ ok: false }),
+      body: new Response(JSON.stringify({ ok: false })).body,
     })) as unknown as typeof fetch;
     const c2 = createExposureFetch({
       baseUrl: "http://api",
@@ -87,7 +88,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
 
   it("createExposureFetch: event() throws when server returns empty response body", async () => {
     const fetchEmpty: typeof fetch = (async () => ({
-      text: async () => "",
+      body: new Response("").body,
     })) as unknown as typeof fetch;
     const c = createExposureFetch({
       baseUrl: "http://api",
@@ -106,7 +107,8 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
       const parsed = serializer.parse<any>(String(init?.body ?? ""));
       calls.push({ url: String(url), init, body: parsed });
       return {
-        text: async () => serializer.stringify({ ok: true, result: { x: 2 } }),
+        body: new Response(serializer.stringify({ ok: true, result: { x: 2 } }))
+          .body,
       } as Response;
     }) as unknown as typeof fetch;
 
@@ -126,7 +128,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
   it("createExposureFetch: eventWithResult() throws when server is ok but omits result", async () => {
     const serializer = new Serializer();
     const fetchImpl: typeof fetch = (async () => ({
-      text: async () => serializer.stringify({ ok: true }),
+      body: new Response(serializer.stringify({ ok: true })).body,
     })) as unknown as typeof fetch;
     const c = createExposureFetch({
       baseUrl: "http://api",
@@ -142,7 +144,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
   it("createExposureFetch: eventWithResult() rethrows typed app errors via errorRegistry", async () => {
     const serializer = new Serializer();
     const fetchImpl: typeof fetch = (async () => ({
-      text: async () =>
+      body: new Response(
         serializer.stringify({
           ok: false,
           error: {
@@ -152,6 +154,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
             data: { code: 12 },
           },
         }),
+      ).body,
     })) as unknown as typeof fetch;
 
     const helper = {
@@ -178,7 +181,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
   it("createExposureFetch: remaps built-in matchError via errorRegistry", async () => {
     const serializer = new Serializer();
     const fetchImpl: typeof fetch = (async () => ({
-      text: async () =>
+      body: new Response(
         serializer.stringify({
           ok: false,
           error: {
@@ -198,6 +201,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
             },
           },
         }),
+      ).body,
     })) as unknown as typeof fetch;
 
     const c = createExposureFetch({
@@ -215,7 +219,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
   it("createExposureFetch: eventWithResult() rethrows RemoteLaneTransportError when no typed mapping is present", async () => {
     const serializer = new Serializer();
     const fetchImpl: typeof fetch = (async () => ({
-      text: async () => serializer.stringify({ ok: false }),
+      body: new Response(serializer.stringify({ ok: false })).body,
     })) as unknown as typeof fetch;
     const c = createExposureFetch({
       baseUrl: "http://api",
@@ -230,7 +234,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
 
   it("createExposureFetch: task() error branch uses default message when missing", async () => {
     const fetchNoMsg: typeof fetch = (async () => ({
-      text: async () => JSON.stringify({ ok: false }),
+      body: new Response(JSON.stringify({ ok: false })).body,
     })) as unknown as typeof fetch;
     const c = createExposureFetch({
       baseUrl: "http://api",
@@ -247,7 +251,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
     const stubFetch: typeof fetch = (async (url: any, init: any) => {
       calls.push({ url, init });
       return {
-        text: async () => JSON.stringify({ ok: true, result: "ok" }),
+        body: new Response(JSON.stringify({ ok: true, result: "ok" })).body,
       } as Response;
     }) as unknown as typeof fetch;
 
@@ -270,7 +274,7 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
       seen.push({ url, init });
       const envelope = { ok: true, result: { seenAt: responseDate } };
       return {
-        text: async () => serializer.stringify(envelope),
+        body: new Response(serializer.stringify(envelope)).body,
       } as Response;
     }) as unknown as typeof fetch;
 
@@ -316,7 +320,9 @@ describe("http-fetch-remote-lane.resource (unit)", () => {
         JSON.stringify({ wrapped: { input: { foo: "bar" } } }),
       );
       return {
-        text: async () => JSON.stringify({ wrapped: { ok: true, result: 99 } }),
+        body: new Response(
+          JSON.stringify({ wrapped: { ok: true, result: 99 } }),
+        ).body,
       } as Response;
     }) as unknown as typeof fetch;
 

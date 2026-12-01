@@ -115,6 +115,11 @@ Use `queue: { consume: true }` when testing production-like topology (signals, c
 This is designed for single-process local/dev workflows and crash-recovery testing.
 It does not turn the memory backend into a shared multi-node store, and it does not persist in-process `MemoryQueue` / `MemoryEventBus` subscribers.
 
+On Unix, keep snapshots in a trusted directory owned by the application user
+and writable only by that user. Before upgrading an existing deployment,
+restrict the snapshot file to its owner with `chmod 600` or move it into an
+owner-only directory. The store applies private file permissions on each write.
+
 `serializer` accepts a serializer resource definition, not a serializer instance.
 If omitted, durable workflows use Runner's built-in `resources.serializer`.
 When you need a different durable payload contract, register a fork such as
@@ -899,14 +904,22 @@ await durable.signal(executionId, Approved, { approvedBy: "admin@co.com" });
 | `waitForSignal(signal)`                | `{ kind: "signal", payload }`                          |
 | `waitForSignal(signal, { timeoutMs })` | `{ kind: "signal", payload }` \| `{ kind: "timeout" }` |
 
-### Signal Buffering
+### Signal Delivery
 
-Early-arriving signals are queued. When `waitForSignal()` is called:
+`durable.signal()` delivers to an already registered, matching waiter. It throws
+`errors.durableSignalNotWaitingError` if delivery is unavailable. Senders can
+retry once the execution reaches `waitForSignal()`. Accepted deliveries are
+recorded in execution-level history.
 
-1. Check for queued signals → consume oldest (FIFO)
-2. No queued signals → record waiter, suspend
+Workflows still consume any signals buffered before the upgrade in FIFO order.
 
-Signals are retained in execution-level history for observability.
+Built-in stores commit the signal checkpoint and its resume timer together. If
+the accepting process stops before dispatch, a timer worker can resume the
+execution from that checkpoint. Custom stores opt into this guarantee with
+`commitSignalDeliveryAndWake()`, which must verify a live waiter and atomically
+write the checkpoint, signal history, and resume timer alongside waiter and
+timeout cleanup. Custom stores using the older delivery contract schedule
+the wake-up separately and rely on durable recovery if that write is missed.
 
 ### Signal Contract
 
@@ -922,7 +935,7 @@ When `signals` is omitted, any signal ID is accepted (backwards compatible).
 
 ## Tracked Commands
 
-Use a command when a caller needs a durable result from a state change on a live workflow. Use a signal for queued information consumed by `waitForSignal()`.
+Use a command when a caller needs a durable result from a state change on a live workflow. Use a signal to deliver information to a registered `waitForSignal()` waiter.
 
 Assuming `durable` is your workflow resource, define and register an ordinary task:
 
@@ -1323,6 +1336,16 @@ const durableRegistration = durable.with({
 
 Resource IDs derive key prefixes. Use different `.fork("id")` values to run multiple durable apps on the same Redis/RabbitMQ.
 
+### RabbitMQ Delivery Authentication
+
+Set the same `queue.deliverySigningKey` on each producer and consumer to
+authenticate RabbitMQ envelopes. Use a shared secret of at least 32 bytes.
+Drain unsigned deliveries before enabling signing or replacing the key.
+RabbitMQ can dead-letter exhausted deliveries. Enable durable recovery to
+redispatch abandoned executions. Workers check persisted retry deadlines
+before acting on RabbitMQ wake-ups. Use queue permissions to restrict who
+can submit or read deliveries.
+
 ### Redis Streams Queue
 
 Both `redisWorkflow` and `postgresWorkflow` support Redis Streams for work
@@ -1390,7 +1413,9 @@ a caller-provided `PgPoolLike`, pass `postgres.connectionString` or `postgres.po
 alongside it to configure the listener separately. A pool-only configuration uses
 local notifications and store polling. Set `eventBus: { postgres: false }` to opt
 out, or set `redis: { url }` to select Redis Pub/Sub. Configure `queue` independently
-to hand execution off to RabbitMQ or Redis Streams workers.
+to hand execution off to RabbitMQ or Redis Streams workers. Workers confirm
+pause and cancellation against the durable store before acting on Redis
+notifications.
 
 Waiters re-read the store when notified and fall back to polling every
 5 seconds with native notifications, or every 500 ms with the other bus options.
@@ -1714,8 +1739,8 @@ Available events:
 | Store is truth          | All state persists in `IDurableStore`. Queue/pub-sub are optimizations.             |
 | At-least-once execution | Executions retry on failure. Persisted step results are reused on replay.           |
 | Durable sleep           | Timers persist. Resume after process restart.                                       |
-| Signal buffering        | Early signals queue until workflow waits.                                           |
-| Signal bounds           | Queued backlog is capped per key (backpressure); history keeps newest 1000.         |
+| Signal delivery         | New signals require a matching waiter. Existing buffered signals drain in order.  |
+| Signal history          | Accepted deliveries are journaled per execution and signal ID.                     |
 | Recovery                | Startup/manual drains; optional continuous indexed orphan sweeps.                   |
 | Ownership               | Built-in stores atomically reject attempt writes after lease expiry or replacement. |
 

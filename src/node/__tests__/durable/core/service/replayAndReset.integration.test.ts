@@ -43,16 +43,25 @@ describe("workflow replay, virtual timers and checkpoint branches", () => {
     );
     try {
       const id = await test.backend.start(workflow);
+      const waitForSignal = async (signalId: string) => {
+        await waitUntil(
+          async () =>
+            (await test.store.peekNextSignalWaiter(id, signalId)) !== null,
+          { timeoutMs: 1000, intervalMs: 1 },
+        );
+      };
       const signal = async (value: string) => {
+        await waitForSignal(item.id);
         await test.backend.signal(id, item, value);
         await waitUntil(
           () => test.store.hasExecutionLease(id).then((leased) => !leased),
           { timeoutMs: 1000, intervalMs: 1 },
         );
       };
+      await waitForSignal(go.id);
+      await test.backend.signal(id, go, undefined);
       await signal("one");
       await signal("two");
-      await test.backend.signal(id, go, undefined);
       expect(await test.backend.wait(id)).toEqual(["one", "two"]);
       await waitUntil(
         () => test.store.hasExecutionLease(id).then((leased) => !leased),

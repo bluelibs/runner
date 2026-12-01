@@ -9,6 +9,8 @@ export class MemoryQueue
   extends BaseMemoryQueue<QueueMessage<unknown>>
   implements IDurableQueue
 {
+  readonly canFailExecutionOnExhaustion = true;
+
   protected override shouldDeliver(message: QueueMessage<unknown>): boolean {
     return message.attempts <= message.maxAttempts;
   }

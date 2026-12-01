@@ -1,5 +1,4 @@
 import { asyncContexts, r, run } from "../..";
-import { storage } from "../../definers/defineAsyncContext";
 import {
   PlatformAdapter,
   getPlatform,
@@ -210,18 +209,11 @@ describe("asyncContexts.identity", () => {
   });
 
   it("has remains a pure probe even when the stored identity value is invalid", () => {
-    const invalidStore = new Map<string, unknown>([
-      ["identity", { tenantId: "" }],
-    ]);
-
-    const result = storage.run(invalidStore, () =>
-      asyncContexts.identity.has(),
-    );
-
-    expect(result).toBe(true);
-    expect(() =>
-      storage.run(invalidStore, () => asyncContexts.identity.tryUse()),
-    ).toThrow();
+    asyncContexts.identity.provide(tenantValue("acme"), () => {
+      asyncContexts.identity.use().tenantId = "";
+      expect(asyncContexts.identity.has()).toBe(true);
+      expect(() => asyncContexts.identity.tryUse()).toThrow();
+    });
   });
 
   it("rechecks async-local availability after platform init", async () => {

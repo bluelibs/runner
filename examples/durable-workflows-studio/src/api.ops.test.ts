@@ -266,6 +266,24 @@ test("unknown ids and payloads are rejected", async () => {
   });
 });
 
+test("signals sent before the matching wait return a conflict without recording a payload", async () => {
+  await withStudio(async (client) => {
+    const executionId = await startWorkflow(client, "processOrder", {
+      orderId: "ORD-WAIT",
+      customerId: "CUST-7",
+      amount: 42,
+      processingDelayMs: 5_000,
+    });
+    const signal = await client.post<{ error: string }>(
+      `/api/executions/${executionId}/signals`,
+      { signal: "paymentConfirmed", payload: { transactionId: "txn_wait" } },
+    );
+    assert.equal(signal.status, 409);
+    assert.match(signal.body.error, /not waiting for signal/);
+    assert.deepEqual((await getDetail(client, executionId)).signals, []);
+  });
+});
+
 test("runtime schemas reject malformed workflow inputs and signal payloads", async () => {
   await withStudio(async (client) => {
     const invalidStart = await client.post<{ error: string }>(
