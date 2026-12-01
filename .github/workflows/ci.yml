@@ -31,6 +31,19 @@ jobs:
           --health-retries 30
         ports:
           - 6379:6379
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: runner
+          POSTGRES_PASSWORD: runner
+          POSTGRES_DB: runner_test
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U runner -d runner_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
+        ports:
+          - 5432:5432
       rabbitmq:
         image: rabbitmq:3-management-alpine
         options: >-
@@ -77,6 +90,8 @@ jobs:
           DURABLE_INTEGRATION: "1"
           DURABLE_TEST_REDIS_URL: "redis://127.0.0.1:6379"
           DURABLE_TEST_RABBIT_URL: "amqp://127.0.0.1:5672"
+          # Enables PostgreSQL store, notification, and Redis Streams dispatch suites.
+          DURABLE_TEST_POSTGRES_URL: "postgresql://runner:runner@127.0.0.1:5432/runner_test"
           # Enables Redis resilience coordination and recovery integration suites.
           RESILIENCE_REDIS_URL: "redis://127.0.0.1:6379"
           # Enables Event Lanes real RabbitMQ integration suite.
