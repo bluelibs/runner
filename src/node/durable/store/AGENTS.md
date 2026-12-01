@@ -46,8 +46,9 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Memory state belongs to each instance. Preserve cloning semantics for workflow/signal/execution payloads.
 - Persistent memory snapshots are versioned and atomically replaced from an exclusive,
   owner-only staging file in a private sibling directory. The configured snapshot
-  directory must be trusted and writable only by the app user on Unix. This backend
-  preserves single-process semantics.
+  directory must be trusted and writable only by the app user on Unix. Snapshot
+  reads apply aggregate byte and entry limits when explicitly configured. This
+  backend preserves single-process semantics.
 - Snapshot restoration must rebuild indexes and exclude transient ownership from durable restoration.
 - Redis stores close owned clients; caller-supplied clients remain caller-owned unless explicitly opted in.
 - Preserve serializer behavior, bounded signal queues, and optional-method compatibility.

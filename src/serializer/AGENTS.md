@@ -43,6 +43,9 @@ metadata, and payload validation. It must work without Node-only imports.
   and prototype-pollution defenses across graph and tree paths.
 - Account for typed hydration separately from wire size because graph records
   can share an input while each record allocates a separate result.
+- The file-backed memory store omits default aggregate byte and entry budgets
+  when reading snapshots from its trusted local directory. Explicit limits and
+  individual value validation still apply.
 
 ## Tests And Further Reading
 

@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { durableStoreShapeError } from "../../../errors";
 import { Serializer } from "../../../serializer";
+import { trustedSnapshotRead } from "../../../serializer/deserialization-limits";
 import { MemoryStore, type MemoryStoreSnapshot } from "./MemoryStore";
 import type {
   DurableExecutionWaiter,
@@ -28,7 +29,8 @@ export interface PersistentMemoryStoreConfig {
   /**
    * Serializer used to persist and restore the durable snapshot payload.
    *
-   * Defaults to Runner's standard serializer when omitted.
+   * Defaults to Runner's standard serializer when omitted. Snapshots honor
+   * explicitly configured byte and entry limits.
    */
   serializer?: Serializer;
 }
@@ -139,7 +141,9 @@ export class PersistentMemoryStore extends MemoryStore {
   }
 
   private parseSnapshot(payload: string): MemoryStoreSnapshot {
-    const parsed = this.serializer.deserialize<unknown>(payload);
+    const parsed = this.serializer.deserialize<unknown>(payload, {
+      [trustedSnapshotRead]: true,
+    });
     if (!isRecord(parsed)) {
       return durableStoreShapeError.throw({
         message:

@@ -55,6 +55,7 @@ import {
   DEFAULT_MAX_PAYLOAD_BYTES,
   DEFAULT_MAX_PAYLOAD_ENTRIES,
   normalizeDeserializationLimit,
+  trustedSnapshotRead,
   TypedPayloadBudget,
 } from "./deserialization-limits";
 
@@ -234,8 +235,8 @@ export class Serializer {
   private readonly allowUnsafeRegExp: boolean;
   /** Disallowed keys that can lead to prototype pollution */
   private readonly unsafeKeys: ReadonlySet<string>;
-  private readonly maxPayloadBytes: number;
-  private readonly maxPayloadEntries: number;
+  private readonly maxPayloadBytes: number | undefined;
+  private readonly maxPayloadEntries: number | undefined;
   private readonly maxBigIntDigits: number;
 
   constructor(options: SerializerOptions = {}) {
@@ -249,19 +250,17 @@ export class Serializer {
     this.unsafeKeys = DEFAULT_UNSAFE_KEYS;
     this.maxPayloadBytes = normalizeDeserializationLimit(
       options.maxPayloadBytes,
-      DEFAULT_MAX_PAYLOAD_BYTES,
       "maxPayloadBytes",
     );
     this.maxPayloadEntries = normalizeDeserializationLimit(
       options.maxPayloadEntries,
-      DEFAULT_MAX_PAYLOAD_ENTRIES,
       "maxPayloadEntries",
     );
-    this.maxBigIntDigits = normalizeDeserializationLimit(
-      options.maxBigIntDigits,
-      DEFAULT_MAX_BIGINT_DIGITS,
-      "maxBigIntDigits",
-    );
+    this.maxBigIntDigits =
+      normalizeDeserializationLimit(
+        options.maxBigIntDigits,
+        "maxBigIntDigits",
+      ) ?? DEFAULT_MAX_BIGINT_DIGITS;
 
     this.typeRegistry = new TypeRegistry({
       allowedTypes: options.allowedTypes ? new Set(options.allowedTypes) : null,
@@ -377,17 +376,22 @@ export class Serializer {
     payload: string,
     options?: SerializerDeserializeOptions,
   ): T {
+    const snapshotDefault = options?.[trustedSnapshotRead]
+      ? Infinity
+      : undefined;
+    const maxPayloadEntries =
+      this.maxPayloadEntries ?? snapshotDefault ?? DEFAULT_MAX_PAYLOAD_ENTRIES;
     assertJsonPayloadLimits(
       payload,
-      this.maxPayloadBytes,
-      this.maxPayloadEntries,
+      this.maxPayloadBytes ?? snapshotDefault ?? DEFAULT_MAX_PAYLOAD_BYTES,
+      maxPayloadEntries,
     );
     const parsed = parseJsonPayload(payload);
     const schema = normalizeSchemaOption(options?.schema);
     const deserializerOptions = {
       ...this.runtimeOptions,
       typedPayloadBudget: new TypedPayloadBudget(
-        this.maxPayloadEntries,
+        maxPayloadEntries,
         this.maxBigIntDigits,
       ),
     };

@@ -2,6 +2,8 @@
  * Type definitions for the Serializer class
  */
 
+import type { trustedSnapshotRead } from "./deserialization-limits";
+
 /**
  * Definition for a custom type that can be serialized/deserialized
  */
@@ -152,6 +154,8 @@ export interface SerializerSchemaLike<TParsed = unknown> {
 
 export interface SerializerDeserializeOptions {
   schema?: unknown;
+  /** @internal Use explicitly configured aggregate limits for a trusted local snapshot. */
+  [trustedSnapshotRead]?: true;
 }
 
 export interface SerializerFieldOptions {

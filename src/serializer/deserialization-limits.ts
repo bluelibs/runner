@@ -7,13 +7,18 @@ export const DEFAULT_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_PAYLOAD_ENTRIES = 1_000_000;
 export const DEFAULT_MAX_BIGINT_DIGITS = 16_384;
 
+/** Compatibility mode for an aggregate snapshot from trusted local storage. */
+export const trustedSnapshotRead = Symbol("trustedSnapshotRead");
+
 export const normalizeDeserializationLimit = (
   value: number | undefined,
-  fallback: number,
   option: string,
-): number => {
-  if (value === undefined) return fallback;
-  if (value === Infinity || (Number.isSafeInteger(value) && value >= 0)) {
+): number | undefined => {
+  if (
+    value === undefined ||
+    value === Infinity ||
+    (Number.isSafeInteger(value) && value >= 0)
+  ) {
     return value;
   }
   throw validationError(`Invalid serializer limit "${option}"`);
