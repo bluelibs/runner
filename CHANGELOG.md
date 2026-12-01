@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-## 7.0.0
+## 6.11.0
+
+### Upgrade from 6.10
+
+- **JWT-signed network RPC.** Version 6.10 hashes the concatenated JSON body and forwarded context. Version 6.11 hashes them as separate values and verifies the digest before JSON deserialization. Both peers must use the same signature format. Upgrade callers and servers together, including when `replayProtection` is off. Signed raw and multipart uploads require a separate lane using exposure-level HTTP authentication. [RPC upgrade guide](readmes/REMOTE_LANES.md#upgrading-from-610)
+- **Network RPC retries.** A binding without `retry.maxAttempts` now makes one total attempt, down from three. A remote task can commit and then lose its reply, so automatic retries can repeat the effect. For idempotent or deduplicated calls, set `retry: { maxAttempts: 3 }` to keep the previous budget. Explicit attempt counts still apply.
+- **Durable signals.** `durable.signal()` requires a registered matching waiter and throws `durableSignalNotWaitingError` when delivery is unavailable. Senders can retry after the workflow is waiting. Signals already buffered on disk drain in FIFO order. Built-in stores persist the resume timer with the accepted signal.
 
 ### Durable Workflows
 
@@ -18,12 +24,10 @@
 - Saturated workflow concurrency retries start at 100 ms and back off with jitter up to one second. Rate-limit retries still follow the fixed window.
 - Resource middleware runs after its required dependencies are prepared, and startup reports dependency cycles before initialization.
 - Custom durable task executors receive schema-parsed inputs. Executors that already validate through their own execution pipeline can declare `validatesTaskInput: true`.
-- `durable.signal()` requires a registered matching waiter and throws `durableSignalNotWaitingError` when delivery is unavailable. Senders can retry after the workflow is waiting. Signals already buffered on disk still drain in FIFO order. Built-in stores persist the resume timer with the accepted signal.
 - Deserialization defaults to 16 MiB per payload, 1,000,000 structural and typed entries, and 16,384 digits per bigint. Configure `maxPayloadBytes`, `maxPayloadEntries`, and `maxBigIntDigits` before upgrading readers of larger trusted records. Local file-backed memory snapshots apply aggregate byte and entry limits when explicitly configured. The default symbol policy accepts well-known symbols. Use `symbolPolicy: "allow-all"` only for trusted data that needs registered global symbols.
 - For signed RPC lanes, opt into `replayProtection` on both peers and register a shared, durable `exposure.requestReceiptStore` on serving workers. A duplicate receives a conflict response. A lost reply leaves the result unknown to the caller.
 - Tasks with custom result parsers can resume external caching by providing a `validateCachedResult` predicate that checks the stored output shape.
-- Network RPC calls make one attempt by default. Set `retry: { maxAttempts: 3 }` to retain the previous budget for operations that can safely repeat. Configure `maxResponseBytes` for buffered HTTP responses that need more than the default 16 MiB.
-- Signed RPC clients and servers must upgrade together to use the updated request binding. Signed streaming and multipart RPC requests are rejected until the transport can verify content before invoking the task.
+- Configure `maxResponseBytes` for buffered HTTP responses that need more than the default 16 MiB.
 - Persistent memory snapshots require a trusted parent directory. On Unix, the directory must be owned by the application user and only that user may have write permission. Temporary upload copies live in their own private directory. Remove that directory after consuming the file.
 - The example apps use safer signing and proxy defaults. Express requires an existing account for its administrator ID, Fastify limits demo seeding to development and tests, and Studio checks browser request origins and blocks framing.
 
