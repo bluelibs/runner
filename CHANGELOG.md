@@ -35,6 +35,11 @@
 
 - Update the locked versions of `amqplib` to 2.4.2, `ioredis` to 6.1.0, and `cron-parser` to 5.10.7.
 
+### Verification
+
+- Node 24 QA for the runtime passed 6,243 tests with 100% measured coverage and live Redis, RabbitMQ, and PostgreSQL. [Runtime CI](https://github.com/bluelibs/runner/actions/runs/46697126387)
+- Built and inspected the 6.11.0 npm tarball. Verified the declared package exports, Node imports, and bundled skill references, including the RPC upgrade guide. [Release preparation](https://github.com/bluelibs/runner/pull/172)
+
 ## 6.10.0 - 2026-11-25
 
 Workflows that survive crashes, stores that speak SQL, and a framework that got noticeably leaner. Highlights: SQLite and PostgreSQL durable stores, receipt retention, workflow commands/versioning/replay tooling, cluster recovery, durable events, and a faster hot path.
