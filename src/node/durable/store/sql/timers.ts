@@ -1,4 +1,13 @@
-import { TimerStatus, type Timer } from "../../core/types";
+import { toDurableExecutionState } from "../../core/executionIndex";
+import {
+  ExecutionStatus,
+  TimerStatus,
+  type Execution,
+  type StepResult,
+  type Timer,
+} from "../../core/types";
+import { parseSleepState } from "../../core/utils";
+import { saveStepResultInTx } from "./executionViews";
 import { acquireOrRenewClaimInTx, timerClaimResource } from "./locks";
 import type { SqlStoreRuntime } from "./runtime";
 import { forUpdate, nowMsSql, type SqlExecutor, type SqlParam } from "./types";
@@ -50,8 +59,8 @@ export async function createTimer(
   runtime: SqlStoreRuntime,
   timer: Timer,
 ): Promise<void> {
-  await runtime.withWriteTx(async (tx) => {
-    await upsertTimerInTx(runtime, tx, timer);
+  await runtime.withSingleWrite(async (exec) => {
+    await upsertTimerInTx(runtime, exec, timer);
   });
 }
 
@@ -105,8 +114,8 @@ export async function deleteTimer(
   runtime: SqlStoreRuntime,
   timerId: string,
 ): Promise<void> {
-  await runtime.withWriteTx(async (tx) => {
-    await deleteTimerInTx(runtime, tx, timerId);
+  await runtime.withSingleWrite(async (exec) => {
+    await deleteTimerInTx(runtime, exec, timerId);
   });
 }
 
@@ -197,10 +206,10 @@ export async function claimTimer(
   workerId: string,
   ttlMs: number,
 ): Promise<boolean> {
-  return runtime.withWriteTx((tx) =>
+  return runtime.withSingleWrite((exec) =>
     acquireOrRenewClaimInTx(
       runtime,
-      tx,
+      exec,
       timerClaimResource(timerId),
       workerId,
       ttlMs,
@@ -215,10 +224,10 @@ export async function renewTimerClaim(
   workerId: string,
   ttlMs: number,
 ): Promise<boolean> {
-  return runtime.withWriteTx((tx) =>
+  return runtime.withSingleWrite((exec) =>
     acquireOrRenewClaimInTx(
       runtime,
-      tx,
+      exec,
       timerClaimResource(timerId),
       workerId,
       ttlMs,
@@ -232,16 +241,82 @@ export async function releaseTimerClaim(
   timerId: string,
   workerId: string,
 ): Promise<boolean> {
-  return runtime.withWriteTx(async (tx) => {
+  return runtime.withSingleWrite(async (exec) => {
     const resource = timerClaimResource(timerId);
-    const nowClock = nowMsSql(tx.dialect);
-    const deleted = await tx.get<{ resource: string }>(
+    const nowClock = nowMsSql(exec.dialect);
+    const deleted = await exec.get<{ resource: string }>(
       `DELETE FROM runner_durable_locks
        WHERE namespace = ? AND resource = ? AND lock_id = ? AND expires_at_ms > ${nowClock.expr}
        RETURNING resource`,
       [runtime.namespace, resource, workerId, ...nowClock.params],
     );
     return deleted !== null;
+  });
+}
+
+export async function commitSleepTimer(
+  runtime: SqlStoreRuntime,
+  params: {
+    executionId: string;
+    stepId: string;
+    timerId: string;
+    completedAt: Date;
+  },
+): Promise<{ completed: boolean; execution: Execution | null }> {
+  return runtime.withWriteTx(async (tx) => {
+    const stepRow = await tx.get<{ payload: string }>(
+      `SELECT payload FROM runner_durable_steps
+       WHERE namespace = ? AND execution_id = ? AND step_id = ?${forUpdate(tx.dialect)}`,
+      [runtime.namespace, params.executionId, params.stepId],
+    );
+    const step = stepRow ? runtime.parse<StepResult>(stepRow.payload) : null;
+    const state = parseSleepState(step?.result);
+    if (state?.state !== "sleeping" || state.timerId !== params.timerId) {
+      return { completed: false, execution: null };
+    }
+
+    await saveStepResultInTx(runtime, tx, {
+      executionId: params.executionId,
+      stepId: params.stepId,
+      result: { state: "completed" },
+      completedAt: params.completedAt,
+    });
+
+    const execRow = await tx.get<{ payload: string }>(
+      `SELECT payload FROM runner_durable_executions
+       WHERE namespace = ? AND id = ?${forUpdate(tx.dialect)}`,
+      [runtime.namespace, params.executionId],
+    );
+    const execution = execRow
+      ? runtime.parse<Execution>(execRow.payload)
+      : null;
+
+    if (
+      execution &&
+      execution.status === ExecutionStatus.Sleeping &&
+      execution.current?.stepId === params.stepId &&
+      execution.current.kind === "sleep"
+    ) {
+      const clearedExecution: Execution = {
+        ...execution,
+        current: undefined,
+        updatedAt: params.completedAt,
+      };
+      await tx.run(
+        `UPDATE runner_durable_executions
+         SET payload = ?, state_payload = ?
+         WHERE namespace = ? AND id = ?`,
+        [
+          runtime.stringify(clearedExecution),
+          runtime.stringify(toDurableExecutionState(clearedExecution)),
+          runtime.namespace,
+          clearedExecution.id,
+        ],
+      );
+      return { completed: true, execution: clearedExecution };
+    }
+
+    return { completed: true, execution };
   });
 }
 

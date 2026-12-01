@@ -1,22 +1,53 @@
+import { createHash } from "node:crypto";
 import type { DurableExecutionOwnership } from "../core/interfaces/ownership";
 import type { RedisClient } from "./RedisStore.runtime";
 
 const LOST_OWNERSHIP = "__durable_execution_ownership_lost__";
+const MAX_SCRIPT_SHA_CACHE = 256;
 
-/** Adds the lease comparison to the same Redis operation as each mutation. */
+/** Adds the lease comparison and EVALSHA caching to Redis operations. */
 export function ownershipRedisClient(
   client: RedisClient,
   currentOwner: () => DurableExecutionOwnership | undefined,
   lockKey: (executionId: string) => string,
 ): RedisClient {
+  const scriptShas = new Map<string, string>();
+  const getScriptSha = (script: string): string => {
+    const cached = scriptShas.get(script);
+    if (cached) return cached;
+    if (scriptShas.size >= MAX_SCRIPT_SHA_CACHE) scriptShas.clear();
+    const sha = createHash("sha1").update(script).digest("hex");
+    scriptShas.set(script, sha);
+    return sha;
+  };
+
+  const evalWithCache = async (
+    script: string,
+    numberOfKeys: number,
+    ...args: unknown[]
+  ): Promise<unknown> => {
+    if (typeof client.evalsha !== "function") {
+      return client.eval(script, numberOfKeys, ...args);
+    }
+    const sha = getScriptSha(script);
+    try {
+      return await client.evalsha(sha, numberOfKeys, ...args);
+    } catch (error) {
+      if (String(error).includes("NOSCRIPT")) {
+        return client.eval(script, numberOfKeys, ...args);
+      }
+      throw error;
+    }
+  };
+
   const evaluate = async (
     script: string,
     numberOfKeys: number,
     ...args: unknown[]
   ): Promise<unknown> => {
     const owner = currentOwner();
-    if (!owner) return client.eval(script, numberOfKeys, ...args);
-    const result = await client.eval(
+    if (!owner) return evalWithCache(script, numberOfKeys, ...args);
+    const result = await evalWithCache(
       `local ownershipKey = table.remove(KEYS)
        local ownershipToken = table.remove(ARGV)
        if redis.call("get", ownershipKey) ~= ownershipToken then

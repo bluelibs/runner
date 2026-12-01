@@ -37,6 +37,32 @@ export async function handleSleepTimer(params: {
     return false;
   }
 
+  if (params.store.commitSleepTimer) {
+    const committed = await params.store.commitSleepTimer({
+      executionId: params.timer.executionId,
+      stepId: params.timer.stepId,
+      timerId: params.timer.id,
+      completedAt: new Date(),
+    });
+    if (!committed.completed) {
+      return false;
+    }
+
+    if (!params.auditLogger.isEnabled()) {
+      return true;
+    }
+
+    await params.auditLogger.log({
+      kind: DurableAuditEntryKind.SleepCompleted,
+      executionId: params.timer.executionId,
+      workflowKey: committed.execution?.workflowKey,
+      attempt: committed.execution ? committed.execution.attempt : 0,
+      stepId: params.timer.stepId,
+      timerId: params.timer.id,
+    });
+    return true;
+  }
+
   const existing = await params.store.getStepResult(
     params.timer.executionId,
     params.timer.stepId,

@@ -273,4 +273,97 @@ describe("durable: PollingManager timer efficiency guards (unit)", () => {
       }),
     ]);
   });
+
+  it("uses store.commitSleepTimer fast path across stale, unaudited, and audited branches", async () => {
+    const now = new Date();
+    const baseStore = new MemoryStore();
+    const timer = {
+      id: "sleep:e:0",
+      type: TimerType.Sleep,
+      executionId: "e-fast",
+      stepId: "__sleep:0",
+      fireAt: now,
+      status: "pending" as const,
+    };
+
+    const staleStore = Object.assign(Object.create(baseStore), {
+      commitSleepTimer: jest.fn(async () => ({
+        completed: false,
+        execution: null,
+      })),
+    });
+    await expect(
+      handleSleepTimer({
+        store: staleStore,
+        auditLogger: new AuditLogger({}, staleStore),
+        timer,
+      }),
+    ).resolves.toBe(false);
+
+    const unauditedStore = Object.assign(Object.create(baseStore), {
+      commitSleepTimer: jest.fn(async () => ({
+        completed: true,
+        execution: null,
+      })),
+    });
+    await expect(
+      handleSleepTimer({
+        store: unauditedStore,
+        auditLogger: new AuditLogger({ enabled: false }, unauditedStore),
+        timer,
+      }),
+    ).resolves.toBe(true);
+
+    const auditedNullExecStore = new MemoryStore();
+    const commitSleepNull = jest.fn(async () => ({
+      completed: true,
+      execution: null,
+    }));
+    Object.assign(auditedNullExecStore, { commitSleepTimer: commitSleepNull });
+    await expect(
+      handleSleepTimer({
+        store: auditedNullExecStore,
+        auditLogger: new AuditLogger({ enabled: true }, auditedNullExecStore),
+        timer,
+      }),
+    ).resolves.toBe(true);
+    expect(await auditedNullExecStore.listAuditEntries("e-fast")).toEqual([
+      expect.objectContaining({
+        kind: "sleep_completed",
+        workflowKey: undefined,
+        attempt: 0,
+      }),
+    ]);
+
+    const auditedWithExecStore = new MemoryStore();
+    Object.assign(auditedWithExecStore, {
+      commitSleepTimer: jest.fn(async () => ({
+        completed: true,
+        execution: {
+          id: "e-fast",
+          workflowKey: "wf-fast",
+          input: undefined,
+          status: ExecutionStatus.Sleeping,
+          attempt: 4,
+          maxAttempts: 5,
+          createdAt: now,
+          updatedAt: now,
+        },
+      })),
+    });
+    await expect(
+      handleSleepTimer({
+        store: auditedWithExecStore,
+        auditLogger: new AuditLogger({ enabled: true }, auditedWithExecStore),
+        timer,
+      }),
+    ).resolves.toBe(true);
+    expect(await auditedWithExecStore.listAuditEntries("e-fast")).toEqual([
+      expect.objectContaining({
+        kind: "sleep_completed",
+        workflowKey: "wf-fast",
+        attempt: 4,
+      }),
+    ]);
+  });
 });
