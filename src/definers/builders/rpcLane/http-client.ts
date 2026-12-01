@@ -16,6 +16,8 @@ export interface RpcLaneHttpClientConfig {
   baseUrl: string;
   auth?: { header?: string; token: string };
   timeoutMs?: number;
+  /** Maximum buffered response bytes. Defaults to 16 MiB. */
+  maxResponseBytes?: number;
   fetchImpl?: typeof fetch;
   onRequest?: (ctx: {
     url: string;
@@ -50,6 +52,7 @@ registerRpcLaneHttpClientPreset("fetch", (config, dependencies) => {
     baseUrl: config.baseUrl,
     auth: config.auth,
     timeoutMs: config.timeoutMs,
+    maxResponseBytes: config.maxResponseBytes,
     fetchImpl: config.fetchImpl,
     onRequest: config.onRequest,
     serializer,

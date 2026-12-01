@@ -1,7 +1,5 @@
 import { r } from "@bluelibs/runner";
 
-import { aiDocsPrompt } from "./ai-docs.resource";
-import { estimateProjectedCostUsd } from "../http/query-request";
 import {
   budgetLedger,
   dayKey,
@@ -16,21 +14,10 @@ interface AskRunnerBudgetedInput {
   ip: string;
 }
 
-interface AskRunnerBudgetedOutput {
-  model: string;
-  usage: {
-    input_tokens?: number;
-    output_tokens?: number;
-  } | null;
-}
-
 export const askRunnerBudgetMiddleware = r.middleware
-  .task<void, AskRunnerBudgetedInput, AskRunnerBudgetedOutput>(
-    "askRunnerBudgetPolicy",
-  )
+  .task<void, AskRunnerBudgetedInput>("askRunnerBudgetPolicy")
   .dependencies({
     appConfig,
-    aiDocsPrompt,
     budgetLedger,
   })
   .run(async ({ next, task }, deps) => {
@@ -49,40 +36,15 @@ export const askRunnerBudgetMiddleware = r.middleware
     const day = dayKey(now);
     const hour = hourBucket(now);
     const minute = minuteBucket(now);
-    const estimatedCostUsd = estimateProjectedCostUsd(
-      deps.aiDocsPrompt.content,
-      normalizedQuery,
-      deps.appConfig.maxOutputTokens,
-      deps.appConfig.tokenCharsEstimate,
-      deps.appConfig.pricing,
-    );
-
     deps.budgetLedger.enforceIpLimit({
       day,
       minuteBucket: minute,
       hourBucket: hour,
       ip: task.input.ip,
     });
-    deps.budgetLedger.ensureDayCanSpend({
-      day,
-      projectedCostUsd: estimatedCostUsd,
-    });
-
-    const result = await next({
+    return next({
       ...task.input,
       query: normalizedQuery,
     });
-
-    deps.budgetLedger.recordUsage({
-      day,
-      ip: task.input.ip,
-      query: normalizedQuery,
-      model: result.model || deps.appConfig.model,
-      estimatedCostUsd,
-      usage: result.usage,
-      status: "ok",
-    });
-
-    return result;
   })
   .build();

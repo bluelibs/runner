@@ -4,7 +4,6 @@ export interface UsageLike {
   input_tokens_details?: {
     cached_tokens?: number;
   } | null;
-  output_tokens_details?: Record<string, unknown> | null;
 }
 
 export interface BudgetSnapshot {
@@ -18,6 +17,7 @@ export interface BudgetSnapshot {
 
 export interface DayState {
   spentUsd: number;
+  reservedUsd: number;
   requestCount: number;
   stopped: boolean;
   stopReason: string | null;
@@ -30,7 +30,7 @@ export interface AuditEntry {
   queryHash: string;
   model: string;
   estimatedCostUsd: number;
-  actualCostUsd: number;
+  chargedCostUsd: number;
   status: "ok" | "rejected";
 }
 
@@ -77,21 +77,20 @@ export interface BudgetLedger {
     ip: string;
   }): void;
   /**
-   * Verifies that the day is still open and the projected spend fits the budget.
+   * Sets aside spend before calling the provider. The returned function settles
+   * the reservation using reported usage or the reserved cost if usage is absent.
    */
-  ensureDayCanSpend(input: { day: string; projectedCostUsd: number }): void;
-  /**
-   * Records request usage, updates the tracked spend, and returns the new snapshot.
-   */
-  recordUsage(input: {
+  reserveSpend(input: {
     day: string;
     ip: string;
     query: string;
     model: string;
-    estimatedCostUsd: number;
+    projectedCostUsd: number;
+  }): (result: {
     usage: UsageLike | null;
-    status: "ok" | "rejected";
-  }): BudgetSnapshot;
+    model?: string;
+    status: AuditEntry["status"];
+  }) => BudgetSnapshot;
   /**
    * Stops new spend for the day and returns the updated snapshot.
    */

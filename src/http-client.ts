@@ -12,6 +12,7 @@ import {
   httpEventWithResultUnavailableError,
 } from "./errors";
 import { postFetch } from "./remote-lanes/http/postFetch";
+import { resolveMaxResponseBytes } from "./remote-lanes/http/responseBody";
 import { RUNNER_ASYNC_CONTEXT_HEADER } from "./remote-lanes/http/constants";
 
 /**
@@ -32,6 +33,8 @@ export interface HttpClientConfig {
   baseUrl: string;
   auth?: HttpClientAuth;
   timeoutMs?: number;
+  /** Maximum buffered response bytes. Defaults to 16 MiB. */
+  maxResponseBytes?: number;
   fetchImpl?: typeof fetch;
   serializer: SerializerLike;
   onRequest?: (requestContext: {
@@ -162,10 +165,12 @@ export function createHttpClient(cfg: HttpClientConfig): HttpClient {
   ): value is { pipe: (...args: unknown[]) => unknown } =>
     !!value && typeof (value as { pipe?: unknown }).pipe === "function";
 
+  const maxResponseBytes = resolveMaxResponseBytes(cfg.maxResponseBytes);
   const fetchClient = createExposureFetch({
     baseUrl,
     auth: cfg.auth,
     timeoutMs: cfg.timeoutMs,
+    maxResponseBytes,
     fetchImpl: cfg.fetchImpl,
     serializer: cfg.serializer,
     onRequest: cfg.onRequest,
@@ -199,6 +204,7 @@ export function createHttpClient(cfg: HttpClientConfig): HttpClient {
       body: () => fd,
       signal,
       timeoutMs: cfg.timeoutMs,
+      maxResponseBytes,
       serializer: cfg.serializer,
       onRequest: cfg.onRequest,
     });

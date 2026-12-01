@@ -1,4 +1,8 @@
 import type { IDurableStore } from "../interfaces/store";
+import type {
+  ExecutionDispatchOptions,
+  ExecutionDispatchResult,
+} from "../interfaces/service";
 import type { Timer, Execution } from "../types";
 import { ExecutionStatus, TimerType } from "../types";
 import { DurableAuditEntryKind } from "../audit";
@@ -441,11 +445,14 @@ export async function handleExecutionTimer(params: {
       }
     | undefined;
   maxAttempts: number;
-  processExecution: (executionId: string) => Promise<void>;
+  processExecution: (
+    executionId: string,
+    options?: ExecutionDispatchOptions,
+  ) => Promise<ExecutionDispatchResult>;
   onSafeToFinalizeCurrentTimer?: () => void;
-}): Promise<boolean> {
+}): Promise<"dispatched" | "lease-unavailable" | "not-execution-timer"> {
   if (!params.timer.executionId) {
-    return false;
+    return "not-execution-timer";
   }
 
   if (params.queue) {
@@ -455,11 +462,20 @@ export async function handleExecutionTimer(params: {
       maxAttempts: params.maxAttempts,
     });
   } else {
-    await params.processExecution(params.timer.executionId);
+    // Admission can arm this timer before the current attempt releases its lease.
+    const options =
+      params.timer.type === TimerType.Retry && !params.timer.commandWakeup
+        ? { waitForLease: true }
+        : undefined;
+    const outcome = await params.processExecution(
+      params.timer.executionId,
+      options,
+    );
+    if (outcome === "lease-unavailable") return outcome;
   }
 
   params.onSafeToFinalizeCurrentTimer?.();
-  return true;
+  return "dispatched";
 }
 
 export interface ScheduledTimerHandleResult {

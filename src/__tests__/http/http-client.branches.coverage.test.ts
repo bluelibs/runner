@@ -13,7 +13,7 @@ describe("http-client branches coverage", () => {
       blob,
       "FE1",
     );
-    const fetchMock = async () => ({ text: async () => "" }) as any;
+    const fetchMock = async () => ({ body: new Response("").body }) as any;
     const client = createHttpClient({
       baseUrl,
       fetchImpl: fetchMock as any,
@@ -31,7 +31,8 @@ describe("http-client branches coverage", () => {
     const file = createWebFile({ name: "b.bin" }, blob, "FE2");
     const fetchMock = async () =>
       ({
-        text: async () => new Serializer().stringify({ ok: true, result: 5 }),
+        body: new Response(new Serializer().stringify({ ok: true, result: 5 }))
+          .body,
         headers: { get: () => "text/plain" },
       }) as any;
     const client = createHttpClient({

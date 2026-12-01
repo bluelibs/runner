@@ -18,7 +18,7 @@ describe("taskHandler authorizeTaskBody branches", () => {
 
   it("returns authorizeTaskBody response for multipart requests", async () => {
     const runSpy = jest.fn(async () => "ok");
-    jest
+    const parseMultipart = jest
       .spyOn(
         multipart as {
           parseMultipartInput: typeof multipart.parseMultipartInput;
@@ -61,6 +61,7 @@ describe("taskHandler authorizeTaskBody branches", () => {
 
     await handleTask(req, res);
 
+    expect(parseMultipart).not.toHaveBeenCalled();
     expect(runSpy).not.toHaveBeenCalled();
     expect(res._status).toBe(401);
   });
@@ -174,7 +175,7 @@ describe("taskHandler authorizeTaskBody branches", () => {
     expect(runSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("passes empty bodyText to authorizeTaskBody for multipart requests", async () => {
+  it("passes no bodyText to authorizeTaskBody for multipart requests", async () => {
     jest
       .spyOn(
         multipart as {
@@ -216,10 +217,10 @@ describe("taskHandler authorizeTaskBody branches", () => {
 
     await handleTask(req, res);
 
-    expect(capturedBodyText).toBe("");
+    expect(capturedBodyText).toBeUndefined();
   });
 
-  it("passes empty bodyText to authorizeTaskBody for octet-stream requests", async () => {
+  it("passes no bodyText to authorizeTaskBody for octet-stream requests", async () => {
     let capturedBodyText: string | undefined = "unset";
     const deps = createRequestHandlersDeps(serializer, {
       store: {
@@ -247,6 +248,6 @@ describe("taskHandler authorizeTaskBody branches", () => {
 
     await handleTask(req, res);
 
-    expect(capturedBodyText).toBe("");
+    expect(capturedBodyText).toBeUndefined();
   });
 });

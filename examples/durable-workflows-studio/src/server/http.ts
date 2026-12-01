@@ -34,6 +34,11 @@ import {
   updateSchedule,
 } from "./api.js";
 import type { StudioHandles } from "./studioApp.js";
+import {
+  isJsonRequest,
+  isLoopbackAuthority,
+  isSameOriginRequest,
+} from "./httpRequestPolicy.js";
 
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -46,21 +51,27 @@ const CONTENT_TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+const executionStreamPath = /^\/api\/executions\/([^/]+)\/stream$/;
+
 function webDistDir(): string {
   return join(__dirname, "..", "..", "web", "dist");
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+async function readJsonBody(
+  request: IncomingMessage,
+): Promise<{ body: unknown } | { status: 413; error: string }> {
   const chunks: Buffer[] = [];
-  for await (const chunk of request) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-    if (Buffer.concat(chunks).length > 1_000_000) {
-      throw new Error("Request body too large.");
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    size += bytes.length;
+    if (size > 1_000_000) {
+      return { status: 413, error: "Request body too large." };
     }
+    chunks.push(bytes);
   }
-  const text = Buffer.concat(chunks).toString("utf-8").trim();
-  if (text === "") return {};
-  return JSON.parse(text) as unknown;
+  const text = Buffer.concat(chunks, size).toString("utf-8").trim();
+  return { body: text === "" ? {} : (JSON.parse(text) as unknown) };
 }
 
 function sendJson(
@@ -186,7 +197,7 @@ export async function dispatchApiRequest(
     });
     return { kind: "json", status: result.status, body: result.body };
   }
-  const streamMatch = pathname.match(/^\/api\/executions\/([^/]+)\/stream$/);
+  const streamMatch = pathname.match(executionStreamPath);
   if (method === "GET" && streamMatch) {
     return {
       kind: "stream",
@@ -305,15 +316,17 @@ export interface StudioServerOptions {
   token?: string;
 }
 
-/** Extracts the caller's bearer token (header first, `?token=` fallback). */
+/** Extracts the caller's bearer token, allowing a query token for SSE. */
 function requestToken(request: IncomingMessage, url: URL): string | null {
   const header = request.headers["authorization"];
   if (typeof header === "string") {
     const match = header.match(/^Bearer (.+)$/);
     if (match) return match[1]!.trim();
   }
-  const query = url.searchParams.get("token");
-  return query && query.length > 0 ? query : null;
+  if (request.method !== "GET" || !executionStreamPath.test(url.pathname)) {
+    return null;
+  }
+  return url.searchParams.get("token");
 }
 
 export function createStudioServer(
@@ -323,9 +336,21 @@ export function createStudioServer(
   const token = options.token && options.token.length > 0 ? options.token : undefined;
   return createServer(async (request, response) => {
     try {
+      const host = request.headers.host;
+      if (!isLoopbackAuthority(host)) {
+        sendJson(response, 403, { error: "Studio requires a loopback host." });
+        return;
+      }
+
       const url = new URL(request.url ?? "/", "http://studio.local");
       const method = request.method ?? "GET";
       const isApi = url.pathname === "/api" || url.pathname.startsWith("/api/");
+      if (isApi && !isSameOriginRequest(request.headers, host)) {
+        sendJson(response, 403, {
+          error: "Studio API requires a same-origin request.",
+        });
+        return;
+      }
       const isHealthProbe = method === "GET" && url.pathname === "/api/health";
       if (token !== undefined && isApi && !isHealthProbe) {
         if (requestToken(request, url) !== token) {
@@ -336,13 +361,29 @@ export function createStudioServer(
         }
       }
       const needsBody =
-        method === "POST" || method === "PUT" || method === "PATCH";
-      const body = needsBody ? await readJsonBody(request) : undefined;
+        isApi && (method === "POST" || method === "PUT" || method === "PATCH");
+      // A JSON media type also keeps mutation endpoints out of simple form submissions.
+      if (
+        (needsBody || (isApi && method === "DELETE")) &&
+        !isJsonRequest(request.headers)
+      ) {
+        sendJson(response, 415, {
+          error: "API mutations must use application/json.",
+        });
+        return;
+      }
+      const parsed = needsBody
+        ? await readJsonBody(request)
+        : { body: undefined };
+      if ("status" in parsed) {
+        sendJson(response, parsed.status, { error: parsed.error });
+        return;
+      }
       const dispatched = await dispatchApiRequest(
         handles,
         method,
         url,
-        body,
+        parsed.body,
       );
       if (dispatched.kind === "json") {
         sendJson(response, dispatched.status, dispatched.body);

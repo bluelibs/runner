@@ -1,57 +1,110 @@
-import { Semaphore } from "@bluelibs/runner";
+import { errors, Semaphore } from "@bluelibs/runner";
 import type OpenAI from "openai";
 
 import type { AiDocsPrompt } from "./ai-docs.resource";
-import { buildAskRunnerRequest } from "./ask-runner-request";
+import {
+  buildAskRunnerRequest,
+  estimateProjectedCostUsd,
+} from "./ask-runner-request";
+import { dayKey, type BudgetLedger } from "../budget/budget-ledger.resource";
 import type { AskRunnerConfig } from "../config/app-config.resource";
+import { rateLimitExceededError } from "../errors";
 
 interface AskRunnerOpenAiInput {
   appConfig: Pick<
     AskRunnerConfig,
-    "model" | "serviceTier" | "reasoningEffort" | "maxOutputTokens"
+    "model" | "serviceTier" | "reasoningEffort" | "maxOutputTokens" | "pricing"
   >;
   aiDocsPrompt: Pick<AiDocsPrompt, "content" | "version">;
   query: string;
+  ip: string;
+  signal?: AbortSignal;
 }
 
 interface OpenAiExecutionDeps {
   openAiClient: OpenAI;
   openAiSemaphore: Semaphore;
+  budgetLedger: BudgetLedger;
 }
 
-function buildOpenAiRequestInput(input: AskRunnerOpenAiInput) {
-  return {
-    model: input.appConfig.model,
-    serviceTier: input.appConfig.serviceTier,
-    reasoningEffort: input.appConfig.reasoningEffort,
-    maxOutputTokens: input.appConfig.maxOutputTokens,
-    aiDocsContent: input.aiDocsPrompt.content,
-    aiDocsVersion: input.aiDocsPrompt.version,
-    query: input.query,
-  };
+interface OpenAiRequestExecution {
+  client: OpenAI;
+  request: ReturnType<typeof buildAskRunnerRequest>;
+  signal: AbortSignal;
+  reportResponse(response: OpenAI.Responses.Response): void;
 }
 
-export async function createOpenAiResponse(
+export async function runBudgetedOpenAiCall<T>(
   input: AskRunnerOpenAiInput,
   deps: OpenAiExecutionDeps,
-): Promise<OpenAI.Responses.Response> {
-  const request = buildAskRunnerRequest(buildOpenAiRequestInput(input));
+  run: (execution: OpenAiRequestExecution) => Promise<T>,
+): Promise<T> {
+  const { openAiSemaphore, budgetLedger } = deps;
+  if (openAiSemaphore.getWaitingCount() >= openAiSemaphore.getMaxPermits()) {
+    throw rateLimitExceededError.new({
+      message: "Too many requests are waiting for OpenAI.",
+    });
+  }
 
-  return deps.openAiSemaphore.withPermit(() =>
-    deps.openAiClient.responses.create(request),
-  );
-}
+  const timeout = AbortSignal.timeout(45_000);
+  const signal = input.signal
+    ? AbortSignal.any([input.signal, timeout])
+    : timeout;
 
-export async function createOpenAiResponseStream(
-  input: AskRunnerOpenAiInput,
-  deps: OpenAiExecutionDeps,
-): Promise<AsyncIterable<OpenAI.Responses.ResponseStreamEvent>> {
-  const request = buildAskRunnerRequest(buildOpenAiRequestInput(input));
+  return openAiSemaphore
+    .withPermit(
+      async () => {
+        signal.throwIfAborted();
+        const request = buildAskRunnerRequest({
+          model: input.appConfig.model,
+          serviceTier: input.appConfig.serviceTier,
+          reasoningEffort: input.appConfig.reasoningEffort,
+          maxOutputTokens: input.appConfig.maxOutputTokens,
+          aiDocsContent: input.aiDocsPrompt.content,
+          aiDocsVersion: input.aiDocsPrompt.version,
+          query: input.query,
+        });
 
-  return deps.openAiSemaphore.withPermit(() =>
-    deps.openAiClient.responses.create({
-      ...request,
-      stream: true,
-    }),
-  );
+        const settle = budgetLedger.reserveSpend({
+          day: dayKey(new Date()),
+          ip: input.ip,
+          query: input.query,
+          model: request.model,
+          projectedCostUsd: estimateProjectedCostUsd(
+            request,
+            input.appConfig.pricing,
+          ),
+        });
+        let response: OpenAI.Responses.Response | undefined;
+        let status: "ok" | "rejected" = "rejected";
+        try {
+          const result = await run({
+            client: deps.openAiClient,
+            request,
+            signal,
+            reportResponse: (value) => {
+              response = value;
+            },
+          });
+          signal.throwIfAborted();
+          status = "ok";
+          return result;
+        } finally {
+          settle({
+            usage: response?.usage ?? null,
+            model: response?.model,
+            status,
+          });
+        }
+      },
+      { signal },
+    )
+    .catch((error) => {
+      if (timeout.aborted && signal.reason === timeout.reason) {
+        throw errors.middlewareTimeoutError.new({
+          message: "Operation timed out after 45000ms.",
+        });
+      }
+      throw error;
+    });
 }

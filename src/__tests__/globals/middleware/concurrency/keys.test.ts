@@ -4,6 +4,7 @@ import {
   resolveConcurrencyKey,
 } from "../../../../globals/middleware/concurrency/config";
 import { Semaphore } from "../../../../models/Semaphore";
+import { concurrencyResource } from "../../../../globals/middleware/concurrency.middleware";
 
 function gate() {
   let open!: () => void;
@@ -49,6 +50,7 @@ describe("dynamic concurrency keys", () => {
     const runtime = await run(
       r.resource("app").register([dynamic, fixed]).build(),
     );
+    const state = runtime.getResourceValue(concurrencyResource);
     const held = runtime.runTask(dynamic, "shared");
     try {
       await entered.promise;
@@ -56,7 +58,45 @@ describe("dynamic concurrency keys", () => {
       await expect(runtime.runTask(dynamic, "different:key")).resolves.toBe(
         "different:key",
       );
+      expect(state.semaphoresByKey.size).toBe(1);
+      expect(state.semaphores.size).toBe(1);
       expect(builder).toHaveBeenCalledWith("app.tasks.dynamic", "shared");
+    } finally {
+      release.open();
+      await held;
+      await runtime.dispose();
+    }
+  });
+
+  it("releases a dynamic pool after all queued work finishes", async () => {
+    const entered = gate();
+    const release = gate();
+    const task = r
+      .task("pooled")
+      .middleware([
+        middleware.task.concurrency.with({
+          limit: 1,
+          keyBuilder: () => "shared",
+        }),
+      ])
+      .run(async (hold: boolean) => {
+        if (hold) {
+          entered.open();
+          await release.promise;
+        }
+      })
+      .build();
+    const runtime = await run(r.resource("app").register([task]).build());
+    const state = runtime.getResourceValue(concurrencyResource);
+    const held = runtime.runTask(task, true);
+    try {
+      await entered.promise;
+      const waiting = runtime.runTask(task, false);
+      expect(state.semaphoresByKey.size).toBe(1);
+      release.open();
+      await Promise.all([held, waiting]);
+      expect(state.semaphoresByKey.size).toBe(0);
+      expect(state.semaphores.size).toBe(0);
     } finally {
       release.open();
       await held;

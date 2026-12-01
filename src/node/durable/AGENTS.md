@@ -39,6 +39,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Step `concurrency` derives pools from persisted workflow key + explicit step ID or an explicit shared key; full pools durably suspend and free workflow admission.
 - Store records determine correctness; bus messages wake waiters and do not replace durable state.
 - PostgreSQL wake-ups use a dedicated session scoped to the store namespace. Keep the poll fallback independent of listener health. Database notifications may trigger reads only. Remote cancellation and pause still use the shared store fallback.
+- RabbitMQ delivery exhaustion may fail a durable execution only for authenticated dispatch. The queue signing key belongs to producers and consumers sharing the queue.
 - Queue creation and queue consumption are separate settings; built-ins consume only with `queue.consume: true`.
 - Redis Streams settlement and renewal check the current Redis delivery owner atomically. Reclaim preserves broker attempts across workers. Graceful cooldown leaves in-flight deliveries renewable until draining and removes consumer records only when they have no pending work.
 - Redis Streams consumers recreate a missing group from the beginning of the surviving stream. Store recovery still owns redispatch after actual message loss.

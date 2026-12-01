@@ -7,13 +7,26 @@ import { cancellationError } from "../../../errors";
  */
 export const EXECUTION_PAUSED_ABORT_REASON = "Execution paused";
 
+// Runner errors may be reconstructed from remote responses. A pause is a
+// local control-flow decision and needs provenance that cannot be serialized.
+const pauseInterruptions = new WeakSet<Error>();
+
+/** Creates the typed cancellation error for an observed local pause. */
+export function createDurablePauseInterruptionError(): Error {
+  const error = cancellationError.new({
+    reason: EXECUTION_PAUSED_ABORT_REASON,
+  });
+  pauseInterruptions.add(error);
+  return error;
+}
+
 /**
  * Stops the current attempt because its execution is paused. It is the same
  * cancellation error an aborted step raises from the pause signal, so the
  * attempt runner recognises both paths as one parked outcome.
  */
 export function throwDurablePauseInterruption(): never {
-  return cancellationError.throw({ reason: EXECUTION_PAUSED_ABORT_REASON });
+  throw createDurablePauseInterruptionError();
 }
 
 /**
@@ -21,5 +34,5 @@ export function throwDurablePauseInterruption(): never {
  * failed, so it must neither consume a retry nor fail the execution.
  */
 export function isDurablePauseInterruptionError(error: unknown): boolean {
-  return cancellationError.is(error, { reason: EXECUTION_PAUSED_ABORT_REASON });
+  return error instanceof Error && pauseInterruptions.has(error);
 }

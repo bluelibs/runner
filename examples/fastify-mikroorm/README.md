@@ -35,7 +35,7 @@ Copy `.env.example` to `.env` and adjust:
 
 - `NODE_ENV`: `development` | `production`
 - `PORT`: Fastify port (default 3000)
-- `AUTH_SECRET`: strong secret for HMAC token signing
+- `AUTH_SECRET`: private HMAC signing key, required in production. Generate one with `openssl rand -hex 32`.
 - `DATABASE_URL`: Postgres connection string (ex: `postgres://myuser:mysecretpassword@localhost:5433/clearspec`)
 
 ## Quick start
@@ -273,7 +273,7 @@ curl http://localhost:3000/me -H "Cookie: $COOKIE"
 
 `auth.resource` reads config and env:
 
-- Secret: `AUTH_SECRET` env var (default: `dev-secret-change-me`)
+- Signing key comes from the resource config or `AUTH_SECRET`. If both are omitted outside production, the resource generates a key for the current runtime, so restarting invalidates previous sessions.
 - Token lifetime: 7 days (configurable via resource)
 - Cookie name: `auth` (configurable via resource)
 

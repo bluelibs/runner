@@ -1,4 +1,5 @@
 import type { Readable } from "stream";
+import { resolveMaxResponseBytes } from "../../remote-lanes/http/responseBody";
 import type { SerializerLike } from "../../serializer";
 import type { ProtocolEnvelope } from "../../remote-lanes/http/protocol";
 import {
@@ -32,6 +33,8 @@ export interface HttpSmartClientConfig {
   baseUrl: string; // ex: http://localhost:7070/__runner
   auth?: HttpSmartClientAuthConfig;
   timeoutMs?: number; // optional request timeout for JSON/multipart
+  /** Maximum buffered response bytes. Defaults to 16 MiB. */
+  maxResponseBytes?: number;
   serializer: SerializerLike;
   onRequest?: (requestContext: {
     url: string;
@@ -86,6 +89,7 @@ export function createHttpSmartClient(
     });
   }
   const serializer = cfg.serializer;
+  const maxResponseBytes = resolveMaxResponseBytes(cfg.maxResponseBytes);
 
   return {
     async task<I, O>(
@@ -107,6 +111,7 @@ export function createHttpSmartClient(
         const maybe = await parseMaybeJsonResponse<ProtocolEnvelope<O>>(
           res,
           serializer,
+          maxResponseBytes,
         );
         if (isReadable(maybe)) return maybe;
         return assertOkEnvelope<O>(maybe as ProtocolEnvelope<O>, {
@@ -134,6 +139,7 @@ export function createHttpSmartClient(
           const maybe = await parseMaybeJsonResponse<ProtocolEnvelope<O>>(
             res,
             serializer,
+            maxResponseBytes,
           );
           if (isReadable(maybe)) return maybe; // server streamed back directly
           return assertOkEnvelope<O>(maybe as ProtocolEnvelope<O>, {
@@ -148,6 +154,7 @@ export function createHttpSmartClient(
       try {
         const r = await postJson<ProtocolEnvelope<O>>(
           cfg,
+          maxResponseBytes,
           url,
           { input },
           options?.headers,
@@ -171,6 +178,7 @@ export function createHttpSmartClient(
       try {
         const r = await postJson<ProtocolEnvelope<void>>(
           cfg,
+          maxResponseBytes,
           url,
           buildEventRequestBody(payload),
           options?.headers,
@@ -197,6 +205,7 @@ export function createHttpSmartClient(
       try {
         const r = await postJson<ProtocolEnvelope<P>>(
           cfg,
+          maxResponseBytes,
           url,
           buildEventRequestBody(payload, { returnPayload: true }),
           options?.headers,

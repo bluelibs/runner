@@ -9,9 +9,8 @@ import { createRetryingRpcLaneCommunicator } from "../../remote-lanes/retry";
 import { RUNNER_ASYNC_CONTEXT_HEADER } from "../../remote-lanes/http/constants";
 import { defineInternalRequestMetadata } from "../../remote-lanes/http/requestMetadata";
 import { buildAsyncContextHeader } from "../remote-lanes/asyncContextAllowlist";
-import { hashRemoteLanePayload } from "../remote-lanes/laneAuth";
 import { hasNodeFile, isReadable } from "../http/nodeFileDetection";
-import { buildRpcLaneAuthHeaders } from "./rpcLanes.auth";
+import { buildRpcLaneAuthHeaders, hashRpcLaneJsonBody } from "./rpcLanes.auth";
 import type { RpcLaneResolvedBinding } from "./RpcLanesInternals";
 import {
   assertTaskOwnership,
@@ -153,40 +152,42 @@ function createRpcLaneRequestOptionsBuilder(context: RpcLanesRuntimeContext) {
   ): RpcLaneRequestOptions => {
     const auth = binding.auth;
     const authenticated = auth !== undefined && auth.mode !== "none";
-    let body: string | undefined;
-    if (authenticated && !request.bodyReencoded) {
-      body = serializer.stringify(
-        request.kind === "task"
-          ? { input: request.payload }
-          : buildEventRequestBody(
-              request.payload,
-              request.kind === "eventWithResult"
-                ? { returnPayload: true }
-                : undefined,
-            ),
-      );
+    if (authenticated && request.bodyReencoded) {
+      rpcLaneCommunicatorContractError.throw({
+        message: "JWT-authenticated RPC tasks require a JSON request body.",
+      });
     }
+    const body = authenticated
+      ? serializer.stringify(
+          request.kind === "task"
+            ? { input: request.payload }
+            : buildEventRequestBody(
+                request.payload,
+                request.kind === "eventWithResult"
+                  ? { returnPayload: true }
+                  : undefined,
+              ),
+        )
+      : undefined;
     const contextHeader = buildAsyncContextHeader({
       allowList: binding.asyncContextAllowList,
       registry: store.asyncContexts,
       serializer,
     });
 
-    // Use the same JSON text for signing and transport. For uploads, only
-    // the context is signed, matching the receiver's empty-body convention.
-    let headers = authenticated
-      ? buildRpcLaneAuthHeaders({
-          lane: binding.lane,
-          bindingAuth: auth,
-          target: {
-            kind: request.kind === "task" ? "rpc-task" : "rpc-event",
-            targetId: request.id,
-            payloadHash: hashRemoteLanePayload(
-              (body ?? "") + (contextHeader ?? ""),
-            ),
-          },
-        })
-      : undefined;
+    // Use the exact same JSON text for signing and transport.
+    let headers =
+      body !== undefined
+        ? buildRpcLaneAuthHeaders({
+            lane: binding.lane,
+            bindingAuth: auth,
+            target: {
+              kind: request.kind === "task" ? "rpc-task" : "rpc-event",
+              targetId: request.id,
+              payloadHash: hashRpcLaneJsonBody(body, contextHeader),
+            },
+          })
+        : undefined;
     if (contextHeader) {
       (headers ??= {})[RUNNER_ASYNC_CONTEXT_HEADER] = contextHeader;
     }

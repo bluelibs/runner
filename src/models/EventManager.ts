@@ -45,10 +45,6 @@ import {
 } from "./runtime/LifecycleAdmissionController";
 import { getDefinitionIdentity } from "../tools/isSameDefinition";
 
-type EventEmissionInternalOptions = IEventEmissionCallOptions & {
-  allowLifecycleBypass?: boolean;
-};
-
 type EventEmissionRequest = RuntimeCallSource | IEventEmissionCallOptions;
 type EventEmissionCallResult<TRequest extends EventEmissionRequest> =
   TRequest extends { report: true } ? IEventEmitReport : void;
@@ -148,10 +144,7 @@ export class EventManager {
     request: TRequest,
   ): Promise<EventEmissionCallResult<TRequest>> {
     const options = this.resolveEmissionRequest(request);
-    const result = await this.emitCore(eventDefinition, data, {
-      ...options,
-      allowLifecycleBypass: true,
-    });
+    const result = await this.emitCore(eventDefinition, data, options, true);
     if (options.report) {
       return result.report as EventEmissionCallResult<TRequest>;
     }
@@ -316,14 +309,15 @@ export class EventManager {
   private async emitCore<TInput>(
     eventDef: IEvent<TInput>,
     inputData: TInput,
-    options: EventEmissionInternalOptions,
+    options: IEventEmissionCallOptions,
+    allowLifecycleBypass = false,
   ): Promise<{
     emission: IEventEmission<TInput>;
     report: IEventEmitReport;
   }> {
     if (
       !this.lifecycleAdmissionController.canAdmitEvent(options.source, {
-        allowLifecycleBypass: options?.allowLifecycleBypass === true,
+        allowLifecycleBypass,
       })
     ) {
       if (
@@ -457,7 +451,7 @@ export class EventManager {
    */
   private resolveEmissionConfig(
     eventDefinition: IEvent<any>,
-    options?: EventEmissionInternalOptions,
+    options?: IEventEmissionCallOptions,
   ) {
     const isTransactional = Boolean(eventDefinition.transactional);
     const configuredFailureMode = isTransactional

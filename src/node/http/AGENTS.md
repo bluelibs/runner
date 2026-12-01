@@ -43,6 +43,8 @@ lane topology, retries, and serving policies are owned by sibling modules.
   when no hook is configured. Use pre-serialized signed JSON verbatim.
 - Observe raw input errors before awaiting an asynchronous hook. Multipart timeouts
   stay active until the request closes, including while the response body is being read.
+- Buffered JSON responses use the shared `maxResponseBytes` limit. A directly
+  returned Node stream remains under the caller's consumption policy.
 - HTTP status transport errors retain parsed Retry-After guidance for the portable retry wrapper.
 - These clients do not decide lane retry policy. RPC routing limits execution to one attempt (with the overall budget) for
   stream/upload sources, which may already be consumed after the first request.

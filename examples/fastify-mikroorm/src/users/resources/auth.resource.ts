@@ -15,6 +15,11 @@ import { promisify } from "util";
 
 const scrypt = promisify(_scrypt);
 
+const invalidAuthSecretError = r
+  .error("invalidAuthSecret")
+  .format(() => "Set AUTH_SECRET to a private signing key.")
+  .build();
+
 export interface AuthConfig {
   secret?: string; // HMAC secret used for token signing
   tokenExpiresInSeconds?: number; // default 7 days
@@ -68,11 +73,18 @@ export const auth = r
     env,
   })
   .init(async (cfg, { logger, env }): Promise<AuthValue> => {
-    const secret =
-      cfg.secret || process.env.AUTH_SECRET || "dev-secret-change-me";
+    const isProd = (env?.NODE_ENV || process.env.NODE_ENV) === "production";
+    const configuredSecret = cfg.secret ?? process.env.AUTH_SECRET;
+    if (
+      configuredSecret?.trim() === "dev-secret-change-me" ||
+      configuredSecret?.trim() === "" ||
+      (configuredSecret === undefined && isProd)
+    ) {
+      throw invalidAuthSecretError.new();
+    }
+    const secret = configuredSecret ?? randomBytes(32);
     const cookieName = cfg.cookieName || "auth";
     const defaultExpiry = cfg.tokenExpiresInSeconds ?? 60 * 60 * 24 * 7; // 7 days
-    const isProd = (env?.NODE_ENV || process.env.NODE_ENV) === "production";
 
     const hashPassword = async (password: string) => {
       const salt = randomBytes(16).toString("hex");

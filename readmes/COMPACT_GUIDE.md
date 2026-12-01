@@ -555,7 +555,8 @@ Important rules:
 ### Serialization
 
 - The built-in serializer round-trips common non-JSON shapes (`Date`, `RegExp`). Register custom types through `resources.serializer`.
-- `symbolPolicy` defaults to `allow-all`, preserving well-known and global `Symbol.for` symbols. Opt into `well-known-only` or `disabled` for stricter deserialization; unique symbols are always rejected.
+- `symbolPolicy` defaults to `well-known-only`. Use `allow-all` for trusted records containing global `Symbol.for` symbols or `disabled` to reject all symbols.
+- Deserialization defaults to a 16 MiB input ceiling, a 1,000,000-unit payload and typed hydration limit, and 16,384 decimal digits per BigInt.
 - For boundary-specific behavior, register a custom resource returning `new Serializer({...})` or fork `resources.serializer`.
 - `allowedTypes: [...]` restricts deserialization. `new Serializer({ types: [...] })` pre-registers explicit `addType({ ... })` definitions.
 - `serializer.addSchema(DtoClass)` / `new Serializer({ schemas: [...] })` registers `@Match.Schema()` DTOs so parse/deserialize restores them without an explicit `{ schema }`.

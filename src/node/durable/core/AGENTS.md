@@ -43,10 +43,13 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Child admission records a parent verified in the same backend so retention can recognize its subsequent receipt expiry.
 - Persisted compensation failures notify execution waiters, including queued parents. Error text alone must not park an unrelated business failure.
 - Pause, shutdown interruption, execution lock loss, business failure, and cancellation are distinct outcomes.
+  Pause and cancellation notifications wake the current attempt to read stored control state. A read in flight cannot abort a replacement attempt, and only an authenticated local pause outcome can park an attempt.
   Parking an attempt (including during `durable.rollback()` or step retry backoff) must not silently consume a retry or turn it into workflow/compensation failure. On shared stores (`isSharedAcrossProcesses: true`), a local `MemoryEventBus` keeps cancellation polling active so remote cancel/pause still aborts live attempts.
 - Step saturation saves a retry timer and releases workflow admission; interrupted callbacks stop renewal and retain numeric capacity until settlement or lease expiry, including execution-lock loss.
 - `durable-context/DurableContext.stepAttempt.ts` journals step retry consumption by workflow attempt so concurrency replay preserves its budget. Obsolete fixed-window grants defer, and callback entry checks expiry synchronously before user code.
 - Renew and check ownership around long-running work; do not commit after a lease is lost.
+- Step-admission retry timers survive an execution-lease race so suspension retains a wake-up.
+- Persist source inputs for replay. Custom task executors receive schema-parsed inputs unless they declare that their own execution pipeline validates input.
 - Reclaimed queue deliveries can wait up to one execution lease window, since broker ownership can move before the store lease expires. Workers requeue when that wait expires or when any queued attempt loses execution ownership.
 - `ExecutionAttemptRunner` passes an execution-owned store through async-local attempt scope; built-in stores atomically fence mutations. Root lease acquisition/heartbeat, operator calls, and external signal delivery remain independent. Continuous recovery requires ownership plus indexed metadata/timer inspection and renewable locks.
 - New executions record separate ordered operation metadata when supported; legacy executions do not fabricate missing history. Reset/export require source ownership, and reset only cuts a completed, non-overlapping prefix.

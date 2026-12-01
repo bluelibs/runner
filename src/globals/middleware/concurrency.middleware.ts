@@ -31,12 +31,21 @@ import { identityContextResource } from "../resources/identityContext.resource";
 export type { ConcurrencyMiddlewareConfig } from "./concurrency/config";
 export type { ConcurrencyWaitOptions } from "./concurrency/wait";
 
+type KeyedSemaphore = {
+  /** Runtime-owned semaphore shared by callers of this pool. */
+  semaphore: Semaphore;
+  /** Configured permit count, used to enforce compatible declarations. */
+  limit: number;
+  /** Whether the pool has only been used with a dynamically resolved key. */
+  evictWhenIdle?: boolean;
+};
+
 export interface ConcurrencyState {
   semaphoresByConfig: WeakMap<
     ConcurrencyMiddlewareConfig,
     Map<string, Semaphore>
   >;
-  semaphoresByKey: Map<string, { semaphore: Semaphore; limit: number }>;
+  semaphoresByKey: Map<string, KeyedSemaphore>;
   semaphores: Set<Semaphore>;
 }
 
@@ -54,7 +63,7 @@ export const concurrencyResource = defineResource({
       ConcurrencyMiddlewareConfig,
       Map<string, Semaphore>
     >(),
-    semaphoresByKey: new Map<string, { semaphore: Semaphore; limit: number }>(),
+    semaphoresByKey: new Map<string, KeyedSemaphore>(),
     semaphores: new Set<Semaphore>(),
   }),
   dispose: async (state) => {
@@ -130,6 +139,7 @@ export const concurrencyTaskMiddleware = defineTaskMiddleware({
         link.cleanup();
       }
     }
+    let cleanupKey: string | undefined;
     if (!semaphore && config.limit !== undefined) {
       if (resolvedKey !== undefined) {
         const scopedKey = JSON.stringify([identityNamespace, resolvedKey]);
@@ -142,6 +152,8 @@ export const concurrencyTaskMiddleware = defineTaskMiddleware({
               attemptedLimit: config.limit,
             });
           }
+          // A declared key keeps its limit binding for the lifetime of the runtime.
+          if (config.key !== undefined) existing.evictWhenIdle = false;
           semaphore = existing.semaphore;
         } else {
           semaphore = new Semaphore(config.limit);
@@ -149,8 +161,10 @@ export const concurrencyTaskMiddleware = defineTaskMiddleware({
           state.semaphoresByKey.set(scopedKey, {
             semaphore,
             limit: config.limit,
+            evictWhenIdle: config.keyBuilder !== undefined,
           });
         }
+        cleanupKey = scopedKey;
       } else {
         let semaphoresByIdentity = state.semaphoresByConfig.get(config);
         if (!semaphoresByIdentity) {
@@ -175,6 +189,18 @@ export const concurrencyTaskMiddleware = defineTaskMiddleware({
       );
     } finally {
       link.cleanup();
+      if (cleanupKey !== undefined) {
+        const pool = state.semaphoresByKey.get(cleanupKey);
+        if (
+          pool?.evictWhenIdle &&
+          pool.semaphore === semaphore &&
+          pool.semaphore.getAvailablePermits() === pool.limit
+        ) {
+          state.semaphoresByKey.delete(cleanupKey);
+          state.semaphores.delete(pool.semaphore);
+          pool.semaphore.dispose();
+        }
+      }
     }
   },
 });

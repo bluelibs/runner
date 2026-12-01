@@ -18,7 +18,11 @@ import type { DurableTimerConfig } from "./timers";
 
 export type { DurableTimerConfig } from "./timers";
 
+/** Custom executors receive inputs parsed by the task's declared input schema. */
 export interface ITaskExecutor {
+  /** Declare that `run()` applies the task input schema itself, as Runner's task pipeline does. */
+  readonly validatesTaskInput?: true;
+
   run<TInput, TResult>(
     task: ITask<TInput, Promise<TResult>, any, any, any, any>,
     input?: TInput,
@@ -517,12 +521,12 @@ export interface IDurableService {
   ): Promise<void>;
 }
 
-/** A delivery that could not complete under an execution lease stays queued. */
+/** A delivery that could not complete under an execution lease stays pending. */
 export type ExecutionDispatchResult = void | "lease-unavailable";
 
-/** Dispatch options for a queue delivery. */
+/** Dispatch options for a queue or timer delivery. */
 export interface ExecutionDispatchOptions {
-  /** Wait for the previous execution lease when the broker redelivers the message. */
+  /** Wait for the current lease before attempting to process this delivery. */
   waitForLease: boolean;
 }
 

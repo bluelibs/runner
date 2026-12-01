@@ -3,7 +3,6 @@ import type { IDurableStore } from "../interfaces/store";
 import { ExecutionStatus, type Execution } from "../types";
 import { EXECUTION_PAUSED_ABORT_REASON } from "../pauseInterruption";
 import {
-  type AbortPausedAttempt,
   type ExecutionPauseState,
   getPauseState,
   parsePauseRequestedPayload,
@@ -83,30 +82,17 @@ export function getCancellationState(
 
 export async function startLiveExecutionCancellationListener(params: {
   eventBus: IEventBus;
-  abortActiveAttempt: (executionId: string, reason: string) => void;
-  abortPausedAttempt: AbortPausedAttempt;
+  recheckExecutionControl: (executionId: string) => Promise<void>;
 }): Promise<() => Promise<void>> {
   const handler: BusEventHandler = async (event) => {
-    // Pause rides the same live control channel as cancellation: a paused
-    // execution aborts its in-flight attempt promptly on every worker, and
-    // the attempt then exits quietly as a parked outcome.
-    if (event.type === DurableExecutionControlEventType.PauseRequested) {
-      const pauseRequested = parsePauseRequestedPayload(event.payload);
-      if (pauseRequested) {
-        params.abortPausedAttempt(pauseRequested.executionId, pauseRequested);
-      }
-      return;
+    const notice =
+      event.type === DurableExecutionControlEventType.PauseRequested
+        ? parsePauseRequestedPayload(event.payload)
+        : parseCancellationRequestedEvent(event);
+    if (notice) {
+      // The bus can wake a worker. Only the store can authorize an interruption.
+      await params.recheckExecutionControl(notice.executionId);
     }
-
-    const cancellationRequested = parseCancellationRequestedEvent(event);
-    if (!cancellationRequested) {
-      return;
-    }
-
-    params.abortActiveAttempt(
-      cancellationRequested.executionId,
-      cancellationRequested.reason,
-    );
   };
 
   await params.eventBus.subscribe(DURABLE_EXECUTION_CONTROL_CHANNEL, handler);
@@ -116,6 +102,34 @@ export async function startLiveExecutionCancellationListener(params: {
       DURABLE_EXECUTION_CONTROL_CHANNEL,
       handler,
     );
+  };
+}
+
+/**
+ * A burst of wake-ups shares one read. One dirty bit schedules a later check
+ * without holding up attempt registration while wake-ups continue to arrive.
+ */
+export function coalesceExecutionControlRechecks(
+  recheck: (id: string, controller: AbortController) => Promise<boolean>,
+  followUp: (id: string, controller: AbortController) => void,
+): (executionId: string, controller: AbortController) => Promise<void> {
+  const active = new WeakMap<AbortController, { dirty: boolean }>();
+  return async (executionId, controller) => {
+    const pending = active.get(controller);
+    if (pending) {
+      pending.dirty = true;
+      return;
+    }
+
+    const read = { dirty: false };
+    active.set(controller, read);
+    try {
+      if ((await recheck(executionId, controller)) && read.dirty) {
+        followUp(executionId, controller);
+      }
+    } finally {
+      active.delete(controller);
+    }
   };
 }
 
@@ -151,11 +165,8 @@ export async function publishExecutionPauseRequested(params: {
 }
 
 export function startExecutionCancellationPollingFallback(params: {
-  executionId: string;
   controller: AbortController;
-  store: IDurableStore;
-  abortActiveAttempt: (executionId: string, reason: string) => void;
-  abortPausedAttempt: AbortPausedAttempt;
+  recheckExecutionControl: () => Promise<void>;
 }): () => void {
   const intervalMs = 250;
   let stopped = false;
@@ -168,23 +179,8 @@ export function startExecutionCancellationPollingFallback(params: {
         return;
       }
 
-      void params.store
-        .getExecution(params.executionId)
-        .then((execution) => {
-          const cancellationState = getCancellationState(execution);
-          if (cancellationState) {
-            params.abortActiveAttempt(
-              params.executionId,
-              cancellationState.reason,
-            );
-            return;
-          }
-
-          const pauseState = getPauseState(execution);
-          if (pauseState) {
-            params.abortPausedAttempt(params.executionId, pauseState);
-          }
-        })
+      void params
+        .recheckExecutionControl()
         .catch(() => {
           // Cancellation polling is best-effort; durable boundaries still re-check store state.
         })

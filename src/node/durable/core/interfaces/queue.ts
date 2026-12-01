@@ -24,6 +24,12 @@ export type MessageHandler<T = unknown> = (
  */
 export interface IDurableQueue {
   /**
+   * True when the transport verifies that every delivered dispatch and its retry
+   * policy came from a trusted producer. Defaults to false.
+   */
+  readonly canFailExecutionOnExhaustion?: boolean;
+
+  /**
    * Enqueues a durable worker message for asynchronous delivery.
    */
   enqueue<T>(

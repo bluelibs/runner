@@ -1,3 +1,4 @@
+import { hashRpcLaneJsonBody } from "../../rpc-lanes/rpcLanes.auth";
 import { Serializer } from "../../../serializer";
 import { runtimeSource } from "../../../types/runtimeSource";
 import * as laneAuth from "../../remote-lanes/laneAuth";
@@ -187,7 +188,7 @@ describe("rpc-lanes interceptor fallback branches", () => {
         target: {
           kind: "rpc-task",
           targetId: canonicalTaskId,
-          payloadHash: laneAuth.hashRemoteLanePayload(expectedPayloadText),
+          payloadHash: hashRpcLaneJsonBody(expectedPayloadText),
         },
       }),
     );
@@ -199,7 +200,7 @@ describe("rpc-lanes interceptor fallback branches", () => {
         expectedTarget: {
           kind: "rpc-task",
           targetId: canonicalTaskId,
-          payloadHash: laneAuth.hashRemoteLanePayload(expectedPayloadText),
+          payloadHash: hashRpcLaneJsonBody(expectedPayloadText),
         },
       }),
     );
@@ -256,7 +257,7 @@ describe("rpc-lanes interceptor fallback branches", () => {
         target: {
           kind: "rpc-event",
           targetId: emission.id,
-          payloadHash: laneAuth.hashRemoteLanePayload(expectedPayloadText),
+          payloadHash: hashRpcLaneJsonBody(expectedPayloadText),
         },
       }),
     );
@@ -268,7 +269,7 @@ describe("rpc-lanes interceptor fallback branches", () => {
         expectedTarget: {
           kind: "rpc-event",
           targetId: emission.id,
-          payloadHash: laneAuth.hashRemoteLanePayload(expectedPayloadText),
+          payloadHash: hashRpcLaneJsonBody(expectedPayloadText),
         },
       }),
     );

@@ -112,7 +112,7 @@ RPC Lanes route lane-assigned tasks/events across runners using profile/topology
 - Define topology with `r.rpcLane.topology({ profiles, bindings })`:
   - `profiles[profile].serve` selects lanes this runtime serves locally.
   - `bindings[]` maps `lane -> communicator resource` plus async-context policy and optional lane JWT material (`auth`).
-  - `bindings[].retry` is an optional `{ maxAttempts?, delayMs?, retryIf?, totalTimeoutMs? }` transport retry policy (default: 3 total attempts; non-idempotent calls require explicit `maxAttempts: 1` or deduplication).
+  - `bindings[].retry` is an optional `{ maxAttempts?, delayMs?, retryIf?, totalTimeoutMs? }` transport retry policy (one attempt by default). Opt in with `maxAttempts > 1` only for repeatable operations.
 - Register `rpcLanesResource` (from `@bluelibs/runner/node`) with:
   - `profile` + `topology` + optional `serializer` resource + optional `mode` (`"network"` | `"transparent"` | `"local-simulated"`) + optional `exposure.http`.
   - `serializer` defaults to `resources.serializer`; override it when RPC lanes need different serializer registrations or stricter transport-specific policy.
@@ -122,7 +122,7 @@ RPC Lanes route lane-assigned tasks/events across runners using profile/topology
 - Communicator resources are container-aware and can use:
   - `init(r.rpcLane.httpClient({ client: "fetch" | "mixed" | "smart", ... }))`
   - `fetch` is universal (`createHttpClient`)
-  - `mixed` / `smart` are Node presets.
+  - `mixed` / `smart` are Node presets. All built-in presets accept `maxResponseBytes` (16 MiB default) for buffered responses. A directly returned Node stream is consumed by the caller.
   - If you override the server-side RPC lanes serializer, inject a matching serializer into the communicator resource too so both ends agree on the wire format.
 - Routing behavior in `mode: "network"`:
   - Lane in `serve` -> task/event executes locally.
@@ -150,6 +150,7 @@ RPC Lanes route lane-assigned tasks/events across runners using profile/topology
   - Auth remains fail-closed unless explicitly configured otherwise.
   - `auth.allowAnonymous` is auth-only; it does not widen the exposure allow-list.
   - Lane JWT authorization is validated per served lane before task/event execution, and bound to target id plus serialized payload hash.
+  - Signed RPC body authorization precedes JSON deserialization and binds the original body and async-context header separately. Upgrade signed peers together. Raw and multipart task uploads require a lane without binding-level JWT auth. Use exposure-level HTTP auth for that lane.
   - Lane JWTs are short-lived signed bearer tokens; Runner validates signature and claims on receipt and does not keep a replay cache.
 - Runtime guard rails:
   - Reusing the same lane id with different lane instances across `profiles` / `bindings` fails fast; reuse the same lane object.

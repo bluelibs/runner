@@ -56,9 +56,9 @@ If you make changes within this directory, update this AGENTS.md in the same cha
   take effect. Cache composed runners only after locking.
 - Prepare hook dependencies before resource initialization can emit events;
   retain buffered-event and concurrent initialization behavior.
-- Lifecycle work and ordinary work have different admission rules. Propagate
-  call source, journal, and abort signal through wrappers rather than inventing
-  fresh metadata at each boundary.
+- Lifecycle work and ordinary work have different admission rules. Wrappers
+  own the call source and forward the journal and abort signal. EventManager
+  grants lifecycle admission only through its explicit lifecycle entry point.
 
 ## Tests
 

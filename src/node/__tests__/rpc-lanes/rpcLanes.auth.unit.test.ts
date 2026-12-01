@@ -9,6 +9,7 @@ import {
   buildRpcLaneAuthHeaders,
   enforceRpcLaneAuthReadiness,
   getBindingAuthForRpcLane,
+  hashRpcLaneJsonBody,
 } from "../../rpc-lanes/rpcLanes.auth";
 
 function expectRunnerErrorId(fn: () => unknown, errorId: string): void {
@@ -63,7 +64,7 @@ describe("rpcLanes auth helpers", () => {
     const target = {
       kind: "rpc-task" as const,
       targetId: "task.id",
-      payloadHash: hashRemoteLanePayload(payloadText),
+      payloadHash: hashRpcLaneJsonBody(payloadText),
     };
     const headers = buildRpcLaneAuthHeaders({ lane, bindingAuth, target });
     expect(headers).toBeTruthy();
@@ -157,7 +158,7 @@ describe("rpcLanes auth helpers", () => {
       target: {
         kind: "rpc-event",
         targetId: "event.id",
-        payloadHash: hashRemoteLanePayload(eventBodyText),
+        payloadHash: hashRpcLaneJsonBody(eventBodyText),
       },
     })!;
     const reqWithEventToken = {
@@ -216,7 +217,7 @@ describe("rpcLanes auth helpers", () => {
       target: {
         kind: "rpc-task",
         targetId: "task.context-bind",
-        payloadHash: hashRemoteLanePayload(bodyText + contextBlob),
+        payloadHash: hashRpcLaneJsonBody(bodyText, contextBlob),
       },
     })!;
 
@@ -287,71 +288,22 @@ describe("rpcLanes auth helpers", () => {
     );
   });
 
-  it("hashes an empty bodyText over the context header only (streaming endpoints)", () => {
-    const lane = { id: "lane-rpc-empty-body" } as any;
-    const bindingAuth = { secret: "empty-body-secret" };
-    const contextBlob = JSON.stringify({ tenant: "acme" });
+  it("uses the UTF-8 body byte count when framing the signed request", () => {
+    const body = '"é"';
+    expect(hashRpcLaneJsonBody(body, "{}")).toBe(
+      hashRemoteLanePayload(["\0runner.rpc.json\0", "4:", body, "{}"].join("")),
+    );
+  });
 
-    // A client streaming a body cannot hash it byte-for-byte, so it signs the
-    // async context header only (empty bodyText).
-    const streamingToken = issueRemoteLaneToken({
-      laneId: lane.id,
-      bindingAuth,
-      capability: "produce",
-      target: {
-        kind: "rpc-task",
-        targetId: "task.streaming",
-        payloadHash: hashRemoteLanePayload("" + contextBlob),
-      },
-    })!;
-
-    const streamingReq = {
-      headers: {
-        authorization: `Bearer ${streamingToken}`,
-        [RUNNER_ASYNC_CONTEXT_HEADER]: contextBlob,
-      },
-    } as any;
-
-    expect(
-      authorizeRpcLaneRequest(
-        streamingReq,
-        lane,
-        bindingAuth,
-        { kind: "rpc-task", targetId: "task.streaming" },
-        { bodyText: "" },
-      ),
-    ).toBeNull();
-
-    // A JSON-body token (hash over real body bytes) must NOT verify against an
-    // empty-bodyText request — replaying a JSON token at a streaming endpoint
-    // fails closed.
+  it("uses a separate token domain for complete JSON requests", () => {
     const bodyText = JSON.stringify({ input: { value: 1 } });
-    const jsonToken = issueRemoteLaneToken({
-      laneId: lane.id,
-      bindingAuth,
-      capability: "produce",
-      target: {
-        kind: "rpc-task",
-        targetId: "task.streaming",
-        payloadHash: hashRemoteLanePayload(bodyText + contextBlob),
-      },
-    })!;
+    const context = JSON.stringify({ tenant: "acme" });
 
-    const jsonReplayReq = {
-      headers: {
-        authorization: `Bearer ${jsonToken}`,
-        [RUNNER_ASYNC_CONTEXT_HEADER]: contextBlob,
-      },
-    } as any;
-
-    expect(
-      authorizeRpcLaneRequest(
-        jsonReplayReq,
-        lane,
-        bindingAuth,
-        { kind: "rpc-task", targetId: "task.streaming" },
-        { bodyText: "" },
-      ),
-    ).toMatchObject({ status: 401 });
+    expect(hashRpcLaneJsonBody(bodyText, context)).not.toBe(
+      hashRpcLaneJsonBody(bodyText + context),
+    );
+    expect(hashRpcLaneJsonBody(context)).not.toBe(
+      hashRemoteLanePayload(context),
+    );
   });
 });

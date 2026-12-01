@@ -7,6 +7,7 @@ import {
 } from "../../remote-lanes/http/protocol";
 import type { buildNodeManifest } from "../upload/manifest";
 import { parseRetryAfterMs } from "../../remote-lanes/http/retryAfter";
+import { createBufferedResponse } from "../../remote-lanes/http/responseBody";
 import { encodeMultipart } from "./http-smart-client.multipart";
 import type { HttpSmartClientConfig } from "./http-smart-client.model";
 import {
@@ -44,28 +45,34 @@ function readJsonResponseBody<T>(params: {
   res: http.IncomingMessage;
   serializer: SerializerLike;
   contentType: string;
+  maxResponseBytes: number;
   onResolve: (value: T) => void;
   onReject: (error: unknown) => void;
   onResponseError: (error: unknown) => void;
 }): void {
   const { res, serializer, contentType, onResolve, onReject, onResponseError } =
     params;
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
+  const buffered = createBufferedResponse(params.maxResponseBytes);
   const statusCode = res.statusCode ?? 0;
 
-  res.on("data", (c: unknown) => {
+  const onData = (c: unknown) => {
     const chunk = Buffer.isBuffer(c) ? c : Buffer.from(String(c));
-    totalBytes += chunk.length;
-    chunks.push(chunk);
-  });
-  res.on("end", () => {
-    const text =
-      chunks.length === 1
-        ? chunks[0].toString("utf8")
-        : Buffer.concat(chunks as readonly Uint8Array[], totalBytes).toString(
-            "utf8",
-          );
+    try {
+      buffered.append(chunk);
+    } catch (error) {
+      res.off("data", onData);
+      res.off("end", onEnd);
+      onReject(error);
+      res.destroy();
+    }
+  };
+  const onEnd = () => {
+    const bytes = buffered.bytes();
+    const text = Buffer.from(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+    ).toString("utf8");
     if (!text) {
       if (statusCode >= 400) {
         onReject(
@@ -99,12 +106,15 @@ function readJsonResponseBody<T>(params: {
       }
       onReject(error);
     }
-  });
+  };
   res.on("error", onResponseError);
+  res.on("end", onEnd);
+  res.on("data", onData);
 }
 
 export async function postJson<T = any>(
   cfg: HttpSmartClientConfig,
+  maxResponseBytes: number,
   url: string,
   body: unknown,
   headersOverride?: Record<string, string>,
@@ -136,6 +146,7 @@ export async function postJson<T = any>(
         res,
         serializer,
         contentType: String(res.headers["content-type"] ?? ""),
+        maxResponseBytes,
         onResolve: resolveOnce,
         onReject: rejectOnce,
         onResponseError: (error) =>
@@ -268,6 +279,7 @@ export async function postOctetStream(
 export function parseMaybeJsonResponse<T = any>(
   res: http.IncomingMessage,
   serializer: SerializerLike,
+  maxResponseBytes: number,
 ): Promise<T | Readable> {
   const contentType = String(res.headers["content-type"]);
   const statusCode = res.statusCode ?? 0;
@@ -277,6 +289,7 @@ export function parseMaybeJsonResponse<T = any>(
         res,
         serializer,
         contentType,
+        maxResponseBytes,
         onResolve: resolve,
         onReject: reject,
         onResponseError: reject,

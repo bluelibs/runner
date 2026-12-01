@@ -3,6 +3,7 @@ import { ExecutionManager } from "../../../../durable/core/managers/ExecutionMan
 import {
   DURABLE_EXECUTION_CONTROL_CHANNEL,
   DurableExecutionControlEventType,
+  startExecutionCancellationPollingFallback,
 } from "../../../../durable/core/managers/ExecutionManager.cancellation";
 import { TaskRegistry } from "../../../../durable/core/managers/TaskRegistry";
 import { WaitManager } from "../../../../durable/core/managers/WaitManager";
@@ -126,8 +127,17 @@ describe("durable: ExecutionManager cancellation", () => {
 
   it("subscribes once and aborts only matching active attempts", async () => {
     const bus = new TestEventBus();
+    const store = new MemoryStore();
+    await store.saveExecution(
+      createExecution({
+        id: "e-match",
+        status: ExecutionStatus.Cancelling,
+        cancelRequestedAt: new Date(),
+        error: { message: "stored cancellation reason" },
+      }),
+    );
     const manager = createManager({
-      store: createStore({ listIncompleteExecutions: async () => [] }),
+      store,
       eventBus: bus,
       taskExecutor: createFixedTaskExecutor(undefined),
     });
@@ -152,7 +162,7 @@ describe("durable: ExecutionManager cancellation", () => {
 
     expect(bus.subscribe).toHaveBeenCalledTimes(1);
     expect(matching.signal.aborted).toBe(true);
-    expect(matching.signal.reason).toBe("cancel-match");
+    expect(matching.signal.reason).toBe("stored cancellation reason");
     expect(other.signal.aborted).toBe(false);
   });
 
@@ -569,36 +579,26 @@ describe("durable: ExecutionManager cancellation", () => {
   });
 
   it("stops polling fallback cleanly when stopped or already aborted", async () => {
-    const getExecution = jest.fn(async () => createExecution({ id: "e-stop" }));
-    const manager = createManager({
-      store: createStore({
-        getExecution,
-        listIncompleteExecutions: async () => [],
-      }),
-      taskExecutor: createFixedTaskExecutor(undefined),
-    });
-
-    const stopWatcher = (manager as any).cancellation.startPollingFallback({
-      executionId: "e-stop",
+    const recheckExecutionControl = jest.fn(async () => {});
+    const stopWatcher = startExecutionCancellationPollingFallback({
       controller: new AbortController(),
+      recheckExecutionControl,
     });
     stopWatcher();
 
     await durableUtils.sleepMs(300);
-    expect(getExecution).not.toHaveBeenCalled();
+    expect(recheckExecutionControl).not.toHaveBeenCalled();
 
     const abortedController = new AbortController();
     abortedController.abort("done");
-    const stopAbortedWatcher = (
-      manager as any
-    ).cancellation.startPollingFallback({
-      executionId: "e-stop-aborted",
+    const stopAbortedWatcher = startExecutionCancellationPollingFallback({
       controller: abortedController,
+      recheckExecutionControl,
     });
 
     await durableUtils.sleepMs(300);
     stopAbortedWatcher();
-    expect(getExecution).not.toHaveBeenCalled();
+    expect(recheckExecutionControl).not.toHaveBeenCalled();
   });
 
   it("swallows polling fallback store read failures", async () => {
@@ -612,15 +612,13 @@ describe("durable: ExecutionManager cancellation", () => {
       taskExecutor: createFixedTaskExecutor(undefined),
     });
 
-    const controller = new AbortController();
-    const stopWatcher = (manager as any).cancellation.startPollingFallback({
+    const attempt = await manager.cancellation.registerAttemptCancellation({
       executionId: "e-watch-failure",
-      controller,
     });
 
     await durableUtils.sleepMs(300);
-    stopWatcher();
+    attempt.stop();
 
-    expect(controller.signal.aborted).toBe(false);
+    expect(attempt.signal.aborted).toBe(false);
   });
 });

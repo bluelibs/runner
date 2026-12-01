@@ -11,7 +11,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
         status: 502,
         statusText: "Bad Gateway",
         headers: { get: () => "text/html" },
-        text: async () => "<html>bad gateway</html>",
+        body: new Response("<html>bad gateway</html>").body,
       }) as unknown as Response) as unknown as typeof fetch;
 
     const client = createExposureFetch({
@@ -33,7 +33,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
         status: 503,
         statusText: "Service Unavailable",
         headers: { get: () => "text/plain" },
-        text: async () => "",
+        body: new Response("").body,
       }) as unknown as Response) as unknown as typeof fetch;
 
     const client = createExposureFetch({
@@ -54,7 +54,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
         ok: false,
         status: 504,
         headers: { get: () => "text/plain" },
-        text: async () => "<html>gateway timeout</html>",
+        body: new Response("<html>gateway timeout</html>").body,
       }) as unknown as Response) as unknown as typeof fetch;
 
     const client = createExposureFetch({
@@ -74,7 +74,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
         ok: false,
         status: 500,
         headers: { get: () => null },
-        text: async () => "",
+        body: new Response("").body,
       }) as unknown as Response) as unknown as typeof fetch;
 
     const client = createExposureFetch({
@@ -90,7 +90,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
 
   it("does not add a body preview for an empty HTTP failure without response headers", async () => {
     const fetchImpl = async () =>
-      ({ ok: false, status: 503, text: async () => "" }) as Response;
+      ({ ok: false, status: 503, body: new Response("").body }) as Response;
     const client = createExposureFetch({
       baseUrl: "http://api",
       fetchImpl,
@@ -111,7 +111,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
         status: 200,
         statusText: "OK",
         headers: { get: () => "application/json" },
-        text: async () => "not-json",
+        body: new Response("not-json").body,
       }) as unknown as Response) as unknown as typeof fetch;
 
     const client = createExposureFetch({
@@ -133,7 +133,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
         status: 400,
         statusText: "Bad Request",
         headers: { get: () => "application/json" },
-        text: async () =>
+        body: new Response(
           serializer.stringify({
             ok: false,
             error: {
@@ -143,6 +143,7 @@ describe("http-fetch-remote-lane.resource - HTTP status handling", () => {
               data: { code: 17 },
             },
           }),
+        ).body,
       }) as unknown as Response) as unknown as typeof fetch;
 
     const helper = {

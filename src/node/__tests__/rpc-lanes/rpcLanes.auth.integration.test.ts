@@ -6,11 +6,11 @@ import { globalResources } from "../../../globals/globalResources";
 import { globalTags } from "../../../globals/globalTags";
 import { rpcLanesResource } from "../../rpc-lanes";
 import { r } from "../../../public";
+import { verifyRemoteLaneToken } from "../../remote-lanes/laneAuth";
 import {
-  hashRemoteLanePayload,
-  verifyRemoteLaneToken,
-} from "../../remote-lanes/laneAuth";
-import { buildRpcLaneAuthHeaders } from "../../rpc-lanes/rpcLanes.auth";
+  buildRpcLaneAuthHeaders,
+  hashRpcLaneJsonBody,
+} from "../../rpc-lanes/rpcLanes.auth";
 import { runtimeSource } from "../../../types/runtimeSource";
 import { genericError } from "../../../errors";
 import { Serializer } from "../../../serializer";
@@ -217,7 +217,7 @@ describe("rpcLanes auth", () => {
         target: {
           kind: "rpc-task",
           targetId: servedTaskId,
-          payloadHash: hashRemoteLanePayload(taskBody),
+          payloadHash: hashRpcLaneJsonBody(taskBody),
         },
       })!;
 
@@ -227,7 +227,7 @@ describe("rpcLanes auth", () => {
         target: {
           kind: "rpc-task",
           targetId: servedTaskId,
-          payloadHash: hashRemoteLanePayload(taskBody),
+          payloadHash: hashRpcLaneJsonBody(taskBody),
         },
       })!;
 
@@ -267,7 +267,7 @@ describe("rpcLanes auth", () => {
         target: {
           kind: "rpc-event",
           targetId: servedEventId,
-          payloadHash: hashRemoteLanePayload(eventBody),
+          payloadHash: hashRpcLaneJsonBody(eventBody),
         },
       })!;
 
@@ -384,7 +384,7 @@ describe("rpcLanes auth", () => {
         expectedTarget: {
           kind: "rpc-task",
           targetId: remoteTaskId,
-          payloadHash: hashRemoteLanePayload(
+          payloadHash: hashRpcLaneJsonBody(
             serializer.stringify({ input: undefined }),
           ),
         },
@@ -399,7 +399,7 @@ describe("rpcLanes auth", () => {
         expectedTarget: {
           kind: "rpc-event",
           targetId: remoteEventId,
-          payloadHash: hashRemoteLanePayload(
+          payloadHash: hashRpcLaneJsonBody(
             serializer.stringify(buildEventRequestBody({ value: 1 })),
           ),
         },
@@ -477,7 +477,7 @@ describe("rpcLanes auth", () => {
         expectedTarget: {
           kind: "rpc-event",
           targetId: remoteEventId,
-          payloadHash: hashRemoteLanePayload(
+          payloadHash: hashRpcLaneJsonBody(
             serializer.stringify(
               buildEventRequestBody({ value: 1 }, { returnPayload: true }),
             ),

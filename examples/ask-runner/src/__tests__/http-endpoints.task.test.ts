@@ -21,8 +21,7 @@ describe("http endpoint tasks", () => {
   function createLedger(): BudgetLedger {
     return {
       enforceIpLimit: jest.fn(),
-      ensureDayCanSpend: jest.fn(),
-      recordUsage: jest.fn(),
+      reserveSpend: jest.fn(),
       stopForDay: jest.fn((day: string, reason: string) => ({
         day,
         spentUsd: 0,

@@ -16,6 +16,7 @@ import {
   assertDepth,
 } from "./validation";
 import type { TypeRegistry } from "./type-registry";
+import type { TypedPayloadBudget } from "./deserialization-limits";
 import { unescapeReservedMarkerKey } from "./marker-key-escapes";
 
 const hasOwn = Object.prototype.hasOwnProperty;
@@ -24,6 +25,7 @@ export interface DeserializerOptions {
   maxDepth: number;
   unsafeKeys: ReadonlySet<string>;
   typeRegistry: TypeRegistry;
+  typedPayloadBudget: TypedPayloadBudget;
 }
 
 const copyOwnProperties = (
@@ -140,7 +142,12 @@ export const deserializeValue = (
       depth + 1,
       options,
     );
-    return options.typeRegistry.deserializeType(typeDef, value.__type, data);
+    return options.typeRegistry.deserializeType(
+      typeDef,
+      value.__type,
+      data,
+      options.typedPayloadBudget,
+    );
   }
 
   const obj: Record<string, unknown> = {};
@@ -250,6 +257,7 @@ export const resolveReference = (
         typeDef,
         node.type,
         deserializedPayload,
+        options.typedPayloadBudget,
       );
       const finalResult = hasFactory
         ? mergePlaceholder(placeholder, result, options.unsafeKeys)
@@ -350,7 +358,12 @@ export const deserializeLegacy = (
   if (isSerializedTypeRecord(value)) {
     const typeDef = options.typeRegistry.getTypeDefinition(value.__type);
     const data = deserializeLegacy(value.value, depth + 1, options);
-    return options.typeRegistry.deserializeType(typeDef, value.__type, data);
+    return options.typeRegistry.deserializeType(
+      typeDef,
+      value.__type,
+      data,
+      options.typedPayloadBudget,
+    );
   }
 
   const obj: Record<string, unknown> = {};

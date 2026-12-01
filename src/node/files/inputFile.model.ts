@@ -1,9 +1,9 @@
 import type { InputFile } from "../../types/inputFile";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
-import { pipeline } from "stream";
-import { Readable, PassThrough } from "stream";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { Readable, PassThrough } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import {
   nodeInputFileConsumedError,
   nodeInputFileUnavailableError,
@@ -52,28 +52,32 @@ export class NodeInputFile implements InputFile<NodeReadable> {
     dir?: string,
   ): Promise<{ path: string; bytesWritten: number }> {
     const targetDir = dir || os.tmpdir();
-    const filePath = path.join(targetDir, uniqueTempName(this.name));
-    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-    const write = fs.createWriteStream(filePath);
-    const src = this.stream();
-    let bytes = 0;
-    src.on("data", (c: any) => {
-      bytes += c.length;
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      pipeline(src, write, (err) => (err ? reject(err) : resolve()));
-    });
-    return { path: filePath, bytesWritten: bytes };
+    await fs.promises.mkdir(targetDir, { recursive: true, mode: 0o700 });
+    const privateDir = await fs.promises.mkdtemp(
+      path.join(targetDir, "runner-upload-"),
+    );
+    try {
+      const filePath = path.join(privateDir, tempFileName(this.name));
+      const src = this.stream();
+      const write = fs.createWriteStream(filePath, {
+        flags: "wx",
+        mode: 0o600,
+      });
+      await pipeline(src, write);
+      return { path: filePath, bytesWritten: write.bytesWritten };
+    } catch (error) {
+      await fs.promises
+        .rm(privateDir, { recursive: true, force: true })
+        .catch(() => undefined);
+      throw error;
+    }
   }
 }
 
-function uniqueTempName(basename: string): string {
+function tempFileName(basename: string): string {
   const safe =
     basename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64) || "upload";
-  const rnd = Math.random().toString(36).slice(2, 10);
-  const ts = Date.now();
-  return `${safe}.${ts}.${rnd}`;
+  return `${safe}.tmp`;
 }
 
 export function toPassThrough(stream: NodeReadable): NodeReadable {

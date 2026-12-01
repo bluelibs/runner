@@ -12,6 +12,7 @@ import type {
 import { httpBaseUrlRequiredError, httpFetchUnavailableError } from "./errors";
 import { buildAsyncContextHeader } from "./node/remote-lanes/asyncContextAllowlist";
 import { postFetch } from "./remote-lanes/http/postFetch";
+import { resolveMaxResponseBytes } from "./remote-lanes/http/responseBody";
 import {
   readInternalRequestMetadata,
   readPreSerializedBody,
@@ -34,6 +35,7 @@ function postSerialized<T>(options: {
   headers: Record<string, string>;
   signal?: AbortSignal;
   timeoutMs?: number;
+  maxResponseBytes: number;
   serializer: SerializerLike;
   onRequest?: (context: {
     url: string;
@@ -70,6 +72,7 @@ export function createExposureFetch(
     httpBaseUrlRequiredError.throw({ clientFactory: "createExposureFetch" });
   }
 
+  const maxResponseBytes = resolveMaxResponseBytes(cfg.maxResponseBytes);
   const headerName = (cfg?.auth?.header ?? "x-runner-token").toLowerCase();
   const buildHeaders = () => {
     const headers: Record<string, string> = {};
@@ -115,6 +118,7 @@ export function createExposureFetch(
         },
         signal: options?.signal,
         timeoutMs: cfg?.timeoutMs,
+        maxResponseBytes,
         serializer: cfg.serializer,
         onRequest: cfg?.onRequest,
         contextHeaderText: buildContextHeader(),
@@ -153,6 +157,7 @@ export function createExposureFetch(
         },
         signal: options?.signal,
         timeoutMs: cfg?.timeoutMs,
+        maxResponseBytes,
         serializer: cfg.serializer,
         onRequest: cfg?.onRequest,
         contextHeaderText: buildContextHeader(),
@@ -190,6 +195,7 @@ export function createExposureFetch(
         },
         signal: options?.signal,
         timeoutMs: cfg?.timeoutMs,
+        maxResponseBytes,
         serializer: cfg.serializer,
         onRequest: cfg?.onRequest,
         contextHeaderText: buildContextHeader(),

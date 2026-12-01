@@ -2,7 +2,10 @@ import crypto from "crypto";
 
 import { r } from "@bluelibs/runner";
 
-import { appConfig, type AskRunnerPricing } from "../config/app-config.resource";
+import {
+  appConfig,
+  type AskRunnerPricing,
+} from "../config/app-config.resource";
 import {
   appendBoundedAuditEntry,
   ensureLedgerDayState,
@@ -37,11 +40,16 @@ export const budgetLedger = r
   .dependencies({ appConfig })
   .context<BudgetLedgerState>(createBudgetLedgerState)
   .init(async (_config, { appConfig }, context): Promise<BudgetLedger> => {
-    return createBudgetLedger(context, appConfig.dailyBudgetUsd, appConfig.pricing, {
-      perMinute: appConfig.rateLimitPerMinute,
-      perHour: appConfig.rateLimitPerHour,
-      perDay: appConfig.rateLimitPerDay,
-    });
+    return createBudgetLedger(
+      context,
+      appConfig.dailyBudgetUsd,
+      appConfig.pricing,
+      {
+        perMinute: appConfig.rateLimitPerMinute,
+        perHour: appConfig.rateLimitPerHour,
+        perDay: appConfig.rateLimitPerDay,
+      },
+    );
   })
   .build();
 
@@ -97,40 +105,53 @@ export function createBudgetLedger(
       }
     },
 
-    ensureDayCanSpend({ day, projectedCostUsd }) {
+    reserveSpend({ day, ip, query, model, projectedCostUsd }) {
       const dayState = ensureLedgerDayState(state, day, storageLimits);
       if (dayState.stopped) {
         dailyBudgetExceededError.throw({
           message: dayState.stopReason ?? "Asking is stopped for today.",
         });
       }
-      if (dayState.spentUsd + projectedCostUsd > dailyBudgetUsd) {
+      const reservedUsd = roundUsd(dayState.reservedUsd + projectedCostUsd);
+      if (roundUsd(dayState.spentUsd + reservedUsd) > dailyBudgetUsd) {
         dailyBudgetExceededError.throw({
           message: "Projected cost would exceed the daily budget.",
         });
       }
-    },
-
-    recordUsage({ day, ip, query, model, estimatedCostUsd, usage, status }) {
-      const dayState = ensureLedgerDayState(state, day, storageLimits);
-      const actualCostUsd = usage ? calculateUsageCost(usage, pricing) : 0;
-      dayState.spentUsd = Number((dayState.spentUsd + actualCostUsd).toFixed(8));
-      dayState.requestCount += 1;
-      if (dayState.spentUsd >= dailyBudgetUsd) {
-        dayState.stopped = true;
-        dayState.stopReason = "Daily budget reached.";
-      }
-      appendBoundedAuditEntry(state, {
-        timestamp: new Date().toISOString(),
-        day,
-        ip,
-        queryHash: sha1(query),
-        model,
-        estimatedCostUsd,
-        actualCostUsd,
-        status,
-      }, storageLimits);
-      return this.getSnapshot(day);
+      dayState.reservedUsd = reservedUsd;
+      let settled = false;
+      return (result) => {
+        if (settled) return this.getSnapshot(day);
+        settled = true;
+        const reportedCostUsd = result.usage
+          ? calculateUsageCost(result.usage, pricing)
+          : undefined;
+        const chargedCostUsd = reportedCostUsd ?? projectedCostUsd;
+        dayState.reservedUsd = roundUsd(
+          dayState.reservedUsd - projectedCostUsd,
+        );
+        dayState.spentUsd = roundUsd(dayState.spentUsd + chargedCostUsd);
+        dayState.requestCount += 1;
+        if (dayState.spentUsd >= dailyBudgetUsd && !dayState.stopped) {
+          dayState.stopped = true;
+          dayState.stopReason = "Daily budget reached.";
+        }
+        appendBoundedAuditEntry(
+          state,
+          {
+            timestamp: new Date().toISOString(),
+            day,
+            ip,
+            queryHash: sha1(query),
+            model: result.model ?? model,
+            estimatedCostUsd: projectedCostUsd,
+            chargedCostUsd,
+            status: result.status,
+          },
+          storageLimits,
+        );
+        return this.getSnapshot(day);
+      };
     },
 
     stopForDay(day, reason) {
@@ -155,7 +176,10 @@ export function createBudgetLedger(
         requestCount: dayState.requestCount,
         stopped: dayState.stopped,
         stopReason: dayState.stopReason,
-        remainingUsd: Math.max(0, Number((dailyBudgetUsd - dayState.spentUsd).toFixed(8))),
+        remainingUsd: Math.max(
+          0,
+          roundUsd(dailyBudgetUsd - dayState.spentUsd - dayState.reservedUsd),
+        ),
       };
     },
   };
@@ -164,19 +188,39 @@ export function createBudgetLedger(
 export function calculateUsageCost(
   usage: UsageLike,
   pricing: AskRunnerPricing,
-): number {
-  const inputTokens = usage.input_tokens ?? 0;
-  const cachedInputTokens = usage.input_tokens_details?.cached_tokens ?? 0;
-  const uncachedInputTokens = Math.max(0, inputTokens - cachedInputTokens);
-  const outputTokens = usage.output_tokens ?? 0;
-  const inputCost = (uncachedInputTokens / 1_000_000) * pricing.inputPer1M;
-  const cachedInputCost =
-    (cachedInputTokens / 1_000_000) * pricing.cachedInputPer1M;
-  const outputCost = (outputTokens / 1_000_000) * pricing.outputPer1M;
-  return Number((inputCost + cachedInputCost + outputCost).toFixed(8));
+): number | undefined {
+  const inputTokens = usage.input_tokens;
+  const outputTokens = usage.output_tokens;
+  const cachedTokens = usage.input_tokens_details?.cached_tokens;
+  if (
+    !isTokenCount(inputTokens) ||
+    !isTokenCount(outputTokens) ||
+    (cachedTokens !== undefined &&
+      (!isTokenCount(cachedTokens) || cachedTokens > inputTokens))
+  ) {
+    return undefined;
+  }
+
+  const inputRate =
+    cachedTokens === undefined
+      ? Math.max(pricing.inputPer1M, pricing.cachedInputPer1M)
+      : pricing.inputPer1M;
+  const cached = cachedTokens ?? 0;
+  const inputCost = ((inputTokens - cached) * inputRate) / 1_000_000;
+  const cachedInputCost = (cached * pricing.cachedInputPer1M) / 1_000_000;
+  const outputCost = (outputTokens * pricing.outputPer1M) / 1_000_000;
+  const cost = inputCost + cachedInputCost + outputCost;
+  return Number.isFinite(cost) ? roundUsd(cost) : undefined;
 }
 
-export function assertAdminSecret(actual: string | undefined, expected: string): void {
+function isTokenCount(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function assertAdminSecret(
+  actual: string | undefined,
+  expected: string,
+): void {
   if (!actual || actual !== expected) {
     unauthorizedAdminError.throw({ message: "Invalid admin secret." });
   }
@@ -192,6 +236,10 @@ export function minuteBucket(date: Date): string {
 
 export function hourBucket(date: Date): string {
   return date.toISOString().slice(0, 13);
+}
+
+function roundUsd(value: number): number {
+  return Number(value.toFixed(8));
 }
 
 function sha1(value: string): string {

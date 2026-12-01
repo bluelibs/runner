@@ -218,7 +218,7 @@ describe("event-lanes: additional coverage", () => {
     });
     expect(queue.nacks).toContainEqual({
       messageId: "inactive-lane",
-      requeue: true,
+      requeue: false,
     });
 
     await queue.deliver({

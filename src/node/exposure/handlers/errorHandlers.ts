@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "http";
 
+import { durableExecutionError } from "../../../errors";
 import type { SerializerLike } from "../../../serializer";
 import type { Logger } from "../../../models/Logger";
 import type { Store } from "../../../models/store/Store";
@@ -253,7 +254,10 @@ export const handleRequestError = (
     requestId,
     appErrorId,
   } = options;
-  const appErrorExtra = resolveAppErrorExtra(store, error, appErrorId);
+  // Durable failures wrap persisted private diagnostics, including nested causes.
+  const appErrorExtra = durableExecutionError.is(error)
+    ? undefined
+    : resolveAppErrorExtra(store, error, appErrorId);
   const responseStatus = appErrorExtra?.httpCode ?? 500;
   const displayMessage =
     appErrorExtra && error instanceof Error && error.message

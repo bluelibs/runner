@@ -20,6 +20,8 @@ metadata, and payload validation. It must work without Node-only imports.
 - [type-registry.ts](type-registry.ts): custom/built-in type lookup and policies.
 - [validation.ts](validation.ts), [regexp-validator.ts](regexp-validator.ts),
   and built-in modules validate untrusted payloads.
+- [deserialization-limits.ts](deserialization-limits.ts) bounds wire bytes and
+  structure before parsing and tracks typed hydration work per call.
 - [field-metadata.ts](field-metadata.ts) and [decorators.ts](decorators.ts):
   field aliases/exclusions and schema DTO integration.
 
@@ -39,6 +41,8 @@ metadata, and payload validation. It must work without Node-only imports.
   types or mutable graph resolution state between instances/calls.
 - Preserve depth limits, allowed types, symbol policy, RegExp limits/safety,
   and prototype-pollution defenses across graph and tree paths.
+- Account for typed hydration separately from wire size because graph records
+  can share an input while each record allocates a separate result.
 
 ## Tests And Further Reading
 

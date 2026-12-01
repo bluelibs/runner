@@ -157,7 +157,7 @@ describe("http-client (universal)", () => {
       });
       const env = { ok: true, result: "UP" };
       return {
-        text: async () => new Serializer().stringify(env),
+        body: new Response(new Serializer().stringify(env)).body,
       } as unknown as Response;
     });
     const onRequest = jest.fn();
@@ -200,8 +200,9 @@ describe("http-client (universal)", () => {
     const fetchMock = jest.fn(async (_url: any, init?: any) => {
       calls.push({ headers: (init?.headers ?? {}) as Record<string, string> });
       return {
-        text: async () =>
+        body: new Response(
           new Serializer().stringify({ ok: true, result: "UPH" }),
+        ).body,
       } as unknown as Response;
     });
     const client = createHttpClient({
@@ -230,8 +231,9 @@ describe("http-client (universal)", () => {
     );
     const fetchMock = jest.fn(async () => {
       return {
-        text: async () =>
+        body: new Response(
           new Serializer().stringify({ ok: true, result: "UP" }),
+        ).body,
       } as unknown as Response;
     });
     const client = createHttpClient({
@@ -269,8 +271,9 @@ describe("http-client (universal)", () => {
     );
     const fetchMock = jest.fn(async () => {
       return {
-        text: async () =>
+        body: new Response(
           new Serializer().stringify({ ok: true, result: "UP" }),
+        ).body,
       } as unknown as Response;
     });
     const client = createHttpClient({
@@ -306,8 +309,9 @@ describe("http-client (universal)", () => {
     const fetchMock = jest.fn(
       async (_url: any, _init?: any) =>
         ({
-          text: async () =>
+          body: new Response(
             new Serializer().stringify({ ok: true, result: "DEF" }),
+          ).body,
         }) as any,
     );
     const client = createHttpClient({
@@ -338,7 +342,7 @@ describe("http-client (universal)", () => {
           data: { code: 11, message: "boom" },
         },
       };
-      return { text: async () => serializer.stringify(env) } as any;
+      return { body: new Response(serializer.stringify(env)).body } as any;
     });
     const helper = {
       id: "tests-errors-web",
@@ -439,7 +443,9 @@ describe("http-client (universal)", () => {
   it("falls back to global fetch when fetchImpl not provided (web multipart)", async () => {
     const origFetch = testGlobal.fetch;
     testGlobal.fetch = jest.fn(async (_url: any, _init?: any) => ({
-      text: async () => new Serializer().stringify({ ok: true, result: "GUP" }),
+      body: new Response(
+        new Serializer().stringify({ ok: true, result: "GUP" }),
+      ).body,
     })) as unknown as typeof fetch;
     try {
       const blob = new Blob([Buffer.from("abc") as any], {

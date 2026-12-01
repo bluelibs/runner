@@ -6,11 +6,12 @@ import {
   type StreamAskRunnerInput,
   streamAskRunnerInputSchema,
 } from "./ask-runner.contract";
-import { createAskRunnerMiddleware } from "./ask-runner.resilience";
-import { createOpenAiResponseStream } from "./ask-runner.openai";
+import { askRunnerBudgetMiddleware } from "./ask-runner.middleware";
+import { runBudgetedOpenAiCall } from "./ask-runner.openai";
 import { consumeMarkdownResponseStream } from "./openai-stream";
 import { openAiClient } from "./openai.resource";
 import { openAiSemaphore } from "./openai-semaphore.resource";
+import { budgetLedger } from "../budget/budget-ledger.resource";
 import { appConfig } from "../config/app-config.resource";
 import { invalidQueryError } from "../errors";
 
@@ -22,30 +23,31 @@ export const streamAskRunnerTask = r
     aiDocsPrompt,
     openAiClient,
     openAiSemaphore,
+    budgetLedger,
   })
-  .middleware(createAskRunnerMiddleware({ retry: false }))
+  .middleware([askRunnerBudgetMiddleware])
   .throws([invalidQueryError])
-  .run(
-    async (
-      { query, writer },
-      { appConfig, aiDocsPrompt, openAiClient, openAiSemaphore },
-    ): Promise<AskRunnerStreamResult> => {
-      const stream = await createOpenAiResponseStream(
-        {
-          appConfig,
-          aiDocsPrompt,
-          query,
-        },
-        { openAiClient, openAiSemaphore },
-      );
+  .run(async (input, deps): Promise<AskRunnerStreamResult> => {
+    return runBudgetedOpenAiCall(
+      { ...input, appConfig: deps.appConfig, aiDocsPrompt: deps.aiDocsPrompt },
+      deps,
+      async ({ client, request, signal, reportResponse }) => {
+        const stream = await client.responses.create(
+          { ...request, stream: true },
+          { signal },
+        );
+        const result = await consumeMarkdownResponseStream(
+          stream,
+          input.writer,
+          signal,
+          reportResponse,
+        );
 
-      const result = await consumeMarkdownResponseStream(stream, writer);
-
-      return {
-        model: result.model,
-        usage: result.usage,
-        aiDocsVersion: aiDocsPrompt.version,
-      };
-    },
-  )
+        return {
+          ...result,
+          aiDocsVersion: deps.aiDocsPrompt.version,
+        };
+      },
+    );
+  })
   .build();

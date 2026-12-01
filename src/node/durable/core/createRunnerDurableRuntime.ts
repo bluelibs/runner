@@ -124,6 +124,7 @@ export async function createRunnerDurableRuntime(
       ...config.recovery,
     },
     taskExecutor: {
+      validatesTaskInput: true,
       run: async <TInput, TResult>(
         task: ITask<TInput, Promise<TResult>, any, any, any, any>,
         input?: TInput,

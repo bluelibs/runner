@@ -2,6 +2,7 @@ import type { SerializerLike } from "../../serializer";
 import { RemoteLaneTransportError, toRequestRejectionError } from "./protocol";
 import { createRequestSignal, remoteLaneTimeoutError } from "./requestSignal";
 import { parseRetryAfterMs } from "./retryAfter";
+import { readFetchResponseBody } from "./responseBody";
 
 /** Sends an encoded request with uniform timeout, cancellation, and HTTP failures. */
 export async function postFetch<T = any>(options: {
@@ -11,6 +12,7 @@ export async function postFetch<T = any>(options: {
   headers: Record<string, string>;
   signal?: AbortSignal;
   timeoutMs?: number;
+  maxResponseBytes: number;
   serializer: SerializerLike;
   onRequest?: (requestContext: {
     url: string;
@@ -24,6 +26,7 @@ export async function postFetch<T = any>(options: {
     headers,
     signal,
     timeoutMs,
+    maxResponseBytes,
     serializer,
     onRequest,
   } = options;
@@ -53,13 +56,11 @@ export async function postFetch<T = any>(options: {
 
     let text: string;
     try {
-      text = await res.text();
+      text = await readFetchResponseBody(res, maxResponseBytes);
     } catch (error) {
-      if (
-        signalLink.isTimedOut() &&
-        error instanceof Error &&
-        error.name === "AbortError"
-      ) {
+      // Fetch aborts may be DOMExceptions from a different realm.
+      const namedError = error as { name?: unknown } | null | undefined;
+      if (signalLink.isTimedOut() && namedError?.name === "AbortError") {
         throw remoteLaneTimeoutError(timeoutMs);
       }
       throw error;

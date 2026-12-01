@@ -1,8 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import {
-  defineAsyncContext,
-  getCurrentStore,
-} from "../../definers/defineAsyncContext";
+import { defineAsyncContext } from "../../definers/defineAsyncContext";
 
 export interface ExposureRequestContextValue {
   req: IncomingMessage;
@@ -29,9 +26,5 @@ export function useExposureContext(): ExposureRequestContextValue {
  * Useful for conditional logic in tasks that may or may not be exposed.
  */
 export function hasExposureContext(): boolean {
-  const store = getCurrentStore();
-  if (!store) {
-    return false;
-  }
-  return store.has(ExposureRequestContext.id);
+  return ExposureRequestContext.has();
 }

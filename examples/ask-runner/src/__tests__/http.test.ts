@@ -2,6 +2,7 @@ import express from "express";
 import http from "http";
 import { r } from "@bluelibs/runner";
 
+import type { StreamAskRunnerInput } from "../app/ai/ask-runner.contract";
 import { assertAdminSecret } from "../app/budget/budget-ledger.resource";
 import {
   registerTaggedHttpRoutes,
@@ -14,10 +15,7 @@ import {
   registerExplicitHttpRoutes,
   registerHttpErrorHandler,
 } from "../app/http/http.resource";
-import {
-  estimateProjectedCostUsd,
-  prepareQueryRequest,
-} from "../app/http/query-request";
+import { prepareQueryRequest } from "../app/http/query-request";
 
 const healthTask = r
   .task("healthRouteTest")
@@ -87,11 +85,7 @@ describe("ask-runner http", () => {
       model: string;
       usage: { input_tokens?: number; output_tokens?: number } | null;
     }>;
-    runStreamAskRunnerTask?: (input: {
-      query: string;
-      ip: string;
-      writer: { write(chunk: string): Promise<void> };
-    }) => Promise<{
+    runStreamAskRunnerTask?: (input: StreamAskRunnerInput) => Promise<{
       model: string;
       usage: { input_tokens?: number; output_tokens?: number } | null;
     }>;
@@ -163,9 +157,10 @@ describe("ask-runner http", () => {
         })),
       runStreamAskRunnerTask:
         overrides?.runStreamAskRunnerTask ??
-        (async ({ query, writer }) => {
-          await writer.write(`# ${query}`);
-          await writer.write("\n\nstream");
+        (async ({ query, writer, signal }) => {
+          if (!signal) throw new Error("The stream route omitted cancellation");
+          await writer.write(`# ${query}`, signal);
+          await writer.write("\n\nstream", signal);
           return {
             model: "gpt-5-mini",
             usage: { input_tokens: 100, output_tokens: 50 },
@@ -273,21 +268,16 @@ describe("ask-runner http", () => {
     expect(runAskRunnerTask).toHaveBeenCalledWith({
       query: "lifecycle",
       ip: "127.0.0.1",
+      signal: expect.any(AbortSignal),
     });
   });
 
   test("stream route passes parsed input and writer to the task", async () => {
     const runStreamAskRunnerTask = jest.fn(
-      async ({
-        query,
-        writer,
-      }: {
-        query: string;
-        ip: string;
-        writer: { write(chunk: string): Promise<void> };
-      }) => {
-        await writer.write(`# ${query}`);
-        await writer.write("\n\nstream");
+      async ({ query, writer, signal }: StreamAskRunnerInput) => {
+        if (!signal) throw new Error("The stream route omitted cancellation");
+        await writer.write(`# ${query}`, signal);
+        await writer.write("\n\nstream", signal);
         return {
           model: "gpt-5-mini",
           usage: { input_tokens: 100, output_tokens: 50 },
@@ -474,24 +464,6 @@ describe("ask-runner http", () => {
     expect(() => assertAdminSecret(undefined, "top-secret")).toThrow(
       /Invalid admin secret/,
     );
-  });
-
-  test("projected cost includes docs and output allowance", () => {
-    const small = estimateProjectedCostUsd("short docs", "hi", 100, 4, {
-      inputPer1M: 1,
-      cachedInputPer1M: 0.1,
-      outputPer1M: 1,
-    });
-    const large = estimateProjectedCostUsd(
-      "very long docs ".repeat(100),
-      "hi",
-      100,
-      4,
-      { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 1 },
-    );
-
-    expect(small).toBeGreaterThan(0);
-    expect(large).toBeGreaterThan(small);
   });
 
   test("startup logging includes clickable localhost examples", async () => {

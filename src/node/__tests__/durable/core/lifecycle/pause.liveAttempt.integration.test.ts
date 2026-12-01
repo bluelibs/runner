@@ -1,3 +1,4 @@
+import { cancellationError } from "../../../../../errors";
 import { r, resources, run } from "../../../../node";
 import { durableResource } from "../../../../durable/core/resource";
 import type { IDurableContext } from "../../../../durable/core/interfaces/context";
@@ -55,6 +56,29 @@ async function setupWorkflow(
 }
 
 describe("durable: pausing a live attempt", () => {
+  it("treats a downstream cancellation error as an ordinary workflow failure", async () => {
+    const gate = createDeferred();
+    const { store, runtime, executionId } = await setupWorkflow(
+      "downstream-cancellation",
+      async () => {
+        await gate.promise;
+        throw cancellationError.new({ reason: "Execution paused" });
+      },
+      1,
+    );
+    try {
+      gate.resolve();
+      await waitUntil(
+        async () =>
+          (await store.getExecution(executionId))?.status ===
+          ExecutionStatus.Failed,
+        { timeoutMs: 1_000, intervalMs: 2 },
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("starts no further durable operation once paused", async () => {
     const gate = createDeferred();
     const effects: string[] = [];

@@ -75,6 +75,7 @@ describe("requestHandlers - event handling", () => {
   });
 
   it("returns authorization error when authorizeEventBody blocks request", async () => {
+    const parse = jest.spyOn(serializer, "parse");
     const emitSpy = jest.fn(async () => undefined);
     const deps = createRequestHandlersDeps(serializer, {
       store: {
@@ -112,6 +113,8 @@ describe("requestHandlers - event handling", () => {
 
     expect(res._status).toBe(401);
     expect(emitSpy).not.toHaveBeenCalled();
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
   });
 
   it("returns not found when event id is allowed but missing from store", async () => {

@@ -8,7 +8,9 @@ import {
   handleRequestError,
   sanitizeErrorResponse,
 } from "../../../exposure/handlers/errorHandlers";
-import { genericError } from "../../../../errors";
+import { durableExecutionError, genericError } from "../../../../errors";
+import { DurableExecutionError } from "../../../durable/core/utils";
+import { createReqRes } from "./requestHandlers.test.utils";
 
 enum ErrorCode {
   Bad = "BAD",
@@ -128,6 +130,43 @@ describe("errorHandlers", () => {
     const error = getErrorRecord(json);
     expect(error?.code).toBe(ErrorCode.Internal);
     expect(error?.message).toBe(ErrorMessage.Internal);
+  });
+
+  it("keeps durable execution diagnostics out of HTTP responses", () => {
+    const serializer = new Serializer();
+    const store = {
+      errors: new Map([[durableExecutionError.id, durableExecutionError]]),
+    } as unknown as Store;
+    const logger = new Logger({
+      printThreshold: null,
+      printStrategy: "plain",
+      bufferLogs: true,
+    });
+    const error = new DurableExecutionError(
+      "Workflow failed: private cause",
+      "internal-execution-id",
+      "internal-workflow-key",
+      2,
+      { message: "private cause", stack: "private stack" },
+    );
+    const { req, res } = createReqRes();
+
+    handleRequestError({
+      error,
+      req,
+      res,
+      store,
+      logger,
+      serializer,
+      logKey: ExposureErrorLogKey.TaskError,
+      appErrorId: durableExecutionError.id,
+    });
+
+    expect(res.statusCode).toBe(500);
+    expect(serializer.parse(res._buf!.toString("utf8"))).toEqual({
+      ok: false,
+      error: { code: ErrorCode.Internal, message: ErrorMessage.Internal },
+    });
   });
 
   it("uses helper httpCode for non-object typed errors", () => {

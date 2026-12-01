@@ -5,6 +5,19 @@ import * as os from "os";
 import { NodeInputFile, toPassThrough } from "../../files";
 
 describe("NodeInputFile", () => {
+  let tempRoot: string;
+
+  beforeEach(async () => {
+    tempRoot = await fs.promises.mkdtemp(
+      path.join(os.tmpdir(), "runner-input-test-"),
+    );
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await fs.promises.rm(tempRoot, { recursive: true, force: true });
+  });
+
   it("resolves stream once and supports toTempFile", async () => {
     const payload = Buffer.from("HelloFile");
     const f1 = new NodeInputFile(
@@ -37,10 +50,16 @@ describe("NodeInputFile", () => {
       { name: "b.txt" } as unknown as { name: string },
       Readable.from(payload),
     );
-    const { path, bytesWritten } = await f2.toTempFile();
-    expect(bytesWritten).toBe(payload.length);
-    const disk = await fs.promises.readFile(path);
-    expect(disk.equals(payload as unknown as any)).toBe(true);
+    const { path: tempFilePath, bytesWritten } = await f2.toTempFile();
+    try {
+      expect(bytesWritten).toBe(payload.length);
+      expect(await fs.promises.readFile(tempFilePath)).toEqual(payload);
+    } finally {
+      await fs.promises.rm(path.dirname(tempFilePath), {
+        recursive: true,
+        force: true,
+      });
+    }
   });
 
   it("throws when stream is not available and toPassThrough works", async () => {
@@ -76,38 +95,34 @@ describe("NodeInputFile", () => {
       { name: "" } as unknown as { name: string },
       Readable.from(payload),
     );
-    const { path: tempPath } = await f.toTempFile();
+    const { path: tempPath } = await f.toTempFile(tempRoot);
     const base = path.basename(tempPath);
     expect(base.startsWith("upload.")).toBe(true);
   });
 
-  it("toTempFile counts non-Buffer string chunks as bytes (branch)", async () => {
-    // Create a stream that emits string chunks
-    const src = new Readable({
-      read() {
-        this.push("abc");
-        this.push(null);
-      },
-    });
+  it("toTempFile counts serialized bytes for multibyte string chunks", async () => {
+    const src = Readable.from(["héllo"]);
     const f = new NodeInputFile(
       { name: "s.txt" } as unknown as { name: string },
       src,
     );
-    const { bytesWritten } = await f.toTempFile();
-    expect(bytesWritten).toBe(3);
+    const { bytesWritten } = await f.toTempFile(tempRoot);
+    expect(bytesWritten).toBe(Buffer.byteLength("héllo"));
   });
 
-  it("toTempFile accepts explicit directory (branch)", async () => {
+  it("toTempFile creates a private directory and file under the explicit root", async () => {
     const payload = Buffer.from("DIR");
-    const tempDir = os.tmpdir();
-    const f = new NodeInputFile(
-      { name: "dir.txt" } as unknown as { name: string },
-      Readable.from(payload),
-    );
-    const { path: tempFilePath, bytesWritten } = await f.toTempFile(tempDir);
+    const f = new NodeInputFile({ name: "dir.txt" }, Readable.from(payload));
+    const { path: tempFilePath, bytesWritten } = await f.toTempFile(tempRoot);
+    const privateDir = path.dirname(tempFilePath);
+
     expect(bytesWritten).toBe(payload.length);
-    const content = await fs.promises.readFile(tempFilePath);
-    expect(content.equals(payload as unknown as any)).toBe(true);
+    expect(path.dirname(privateDir)).toBe(tempRoot);
+    expect(await fs.promises.readFile(tempFilePath)).toEqual(payload);
+    if (process.platform !== "win32") {
+      expect((await fs.promises.stat(privateDir)).mode & 0o077).toBe(0);
+      expect((await fs.promises.stat(tempFilePath)).mode & 0o077).toBe(0);
+    }
   });
 
   it("toTempFile rejects when pipeline errors (branch)", async () => {
@@ -121,6 +136,19 @@ describe("NodeInputFile", () => {
       { name: "err.txt" } as unknown as { name: string },
       src as unknown as Readable,
     );
-    await expect(f.toTempFile()).rejects.toThrow(/boom/);
+    await expect(f.toTempFile(tempRoot)).rejects.toThrow(/boom/);
+    expect(await fs.promises.readdir(tempRoot)).toEqual([]);
+  });
+
+  it("preserves the original error if temporary upload cleanup fails", async () => {
+    const file = new NodeInputFile({ name: "upload" }, Readable.from(["used"]));
+    file.stream();
+    jest
+      .spyOn(fs.promises, "rm")
+      .mockRejectedValueOnce(new Error("cleanup failed"));
+
+    await expect(file.toTempFile(tempRoot)).rejects.toThrow(
+      /already consumed/i,
+    );
   });
 });

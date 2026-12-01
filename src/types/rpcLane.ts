@@ -100,15 +100,14 @@ export type RpcLaneRetryDelayStrategy = (
  * Transport-level retry policy for one RPC-lane binding.
  *
  * Retries apply to lane-routed calls in `network` mode only. They cover
- * failures without a definitive server answer (connection failures, timeouts,
- * overload statuses). Failures where the server executed and answered — typed
- * domain errors, most 4xx/5xx statuses — are never retried by default; use
- * task middleware (`retry`, `circuitBreaker`, `fallback`) for those.
+ * connection failures, timeouts, and overload statuses when configured.
+ * Those failures can follow a successful remote execution. Opt in only for
+ * idempotent or deduplicated calls.
  */
 export interface RpcLaneRetryPolicy {
   /**
    * Total attempts per call, including the first attempt.
-   * Defaults to 3. Set to 1 for operations unsafe to repeat without deduplication.
+   * Defaults to 1. Opt in to multiple attempts only for idempotent or deduplicated calls.
    */
   maxAttempts?: number;
   /**
@@ -118,7 +117,7 @@ export interface RpcLaneRetryPolicy {
   delayMs?: number | RpcLaneRetryDelayStrategy;
   /**
    * Decides whether a failure is worth another attempt.
-   * Defaults to retrying only transport failures without a server answer.
+   * Defaults to classifying connection failures, timeouts, and overload statuses.
    */
   retryIf?: (error: unknown) => boolean;
   /** Overall call budget across attempts and delays; integer 1..2147483647 ms, unset by default. */
@@ -149,7 +148,7 @@ export interface IRpcLaneTopologyBinding {
   auth?: RemoteLaneBindingAuth;
   /**
    * Transport-level retry policy for calls routed through this binding.
-   * Omit for three attempts. Set maxAttempts to 1 for effects unsafe to repeat.
+   * Omit for one attempt. Repeating a call can duplicate remote side effects.
    */
   retry?: RpcLaneRetryPolicy;
 }

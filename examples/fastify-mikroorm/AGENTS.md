@@ -81,6 +81,7 @@ export const getUserById = task({
 
 ## Authorization & Auth
 
+- The auth resource uses a private `AUTH_SECRET` or configured key in production. Outside production, an unconfigured runtime creates its own signing key.
 - Use `authorize` task middleware (`src/web/middleware/authorize.middleware.ts`) to protect tasks by role:
   - `required` (default `true`): user must exist; otherwise 401
   - `roles`: allowed roles; otherwise 403

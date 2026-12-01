@@ -32,8 +32,10 @@ mapped here; HTTP encoding/decoding belongs to `../http` and `../exposure`.
 - `NodeInputFile.stream()` marks its stream consumed. `resolve()`, buffering,
   writing, and `toTempFile()` consume that same single-use stream and cannot be retried.
 - Missing or already consumed streams throw Runner file errors.
-- Temporary filenames sanitize the supplied name and add uniqueness; successful
-  writes report bytes. Pipeline failures must reject instead of reporting success.
+- `toTempFile()` creates an exclusive, owner-only file in a private temporary
+  subdirectory under the caller's directory or the system temp directory.
+  The caller removes that subdirectory after use. Pipeline failures reject and
+  remove the partial upload.
 - `toPassThrough()` returns a distinct piped stream; it does not make its input replayable.
 
 ## Tests To Read

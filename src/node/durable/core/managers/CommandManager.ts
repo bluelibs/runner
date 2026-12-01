@@ -16,7 +16,10 @@ import type { TaskRegistry } from "./TaskRegistry";
 import type { ExecutionLockState } from "./ExecutionManager.locking";
 import type { AttemptCancellationController } from "./AttemptCancellationController";
 import { SuspensionSignal } from "../interfaces/context";
-import { isDurablePauseInterruptionError } from "../pauseInterruption";
+import {
+  EXECUTION_PAUSED_ABORT_REASON,
+  isDurablePauseInterruptionError,
+} from "../pauseInterruption";
 import { isDurableShutdownInterruptionError } from "../shutdownInterruption";
 import { cancellationError } from "../../../../errors";
 
@@ -230,6 +233,7 @@ export class CommandManager {
       } catch (error) {
         if (
           lock.lost ||
+          cancellation.signal.reason === EXECUTION_PAUSED_ABORT_REASON ||
           isDurablePauseInterruptionError(error) ||
           isDurableShutdownInterruptionError(
             error,

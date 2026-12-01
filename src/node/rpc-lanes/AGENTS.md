@@ -34,9 +34,12 @@ This layer wires runtime-owned definitions; it does not own generic task executi
 - Require communicator methods for the operation used. Preserve optional
   `eventWithResult`, returned event payloads, and caller cancellation.
 - Retry wrappers are per resolved binding and preserve communicator receivers.
-  Default execution allows three attempts. Non-idempotent callers must choose one attempt or provide deduplication. Raw streams and Node-file uploads retain the overall call budget but make one attempt because their sources are consumed.
+  Default execution makes one attempt. Bindings may opt in to retries for
+  idempotent or deduplicated calls. Raw streams and Node-file uploads retain
+  the overall call budget and always make one attempt because their sources are consumed.
 - JSON auth hashes exact serialized request bodies and forwarded context headers.
-  Re-encoded multipart/octet-stream bodies use the matching empty-body convention.
+  JWT-authenticated task calls require JSON on both client and server. Raw and
+  multipart requests require a lane without binding-level JWT auth.
 - Exposure uses a resolved serving policy, canonical endpoint ids, and the runtime's
   serializer/context registry. Close it through the resource lifecycle.
 

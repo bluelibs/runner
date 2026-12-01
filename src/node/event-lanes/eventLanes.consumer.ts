@@ -94,6 +94,8 @@ export async function consumeEventLaneQueueMessage(options: {
   }
 
   if (!activeLaneIds.has(message.laneId)) {
+    // Every consumer of this queue must cover its complete set of lanes.
+    await queue.nack(message.id, false);
     await diagnostics.logSkipInactiveLane({
       messageId: message.id,
       eventId: message.eventId,
@@ -101,7 +103,6 @@ export async function consumeEventLaneQueueMessage(options: {
       profile: context.profile,
       activeLaneIds: Array.from(activeLaneIds),
     });
-    await queue.nack(message.id, true);
     return;
   }
 

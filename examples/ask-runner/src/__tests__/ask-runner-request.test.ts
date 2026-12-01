@@ -1,49 +1,59 @@
 import {
   askRunnerMaxOpenAiOutputTokens,
   buildAskRunnerRequest,
+  estimateProjectedCostUsd,
 } from "../app/ai/ask-runner-request";
-import { estimateProjectedCostUsd } from "../app/http/query-request";
 
 describe("ask runner request", () => {
-  test("caps max output tokens sent to OpenAI", () => {
-    const request = buildAskRunnerRequest({
+  function request(
+    maxOutputTokens: number,
+    query = "Explain resource lifecycle",
+  ) {
+    return buildAskRunnerRequest({
       model: "gpt-5.4",
       serviceTier: "priority",
       reasoningEffort: "low",
-      maxOutputTokens: askRunnerMaxOpenAiOutputTokens + 5000,
+      maxOutputTokens,
       aiDocsContent: "Runner docs",
       aiDocsVersion: "v1",
-      query: "Explain resource lifecycle",
+      query,
     });
+  }
 
-    expect(request.max_output_tokens).toBe(askRunnerMaxOpenAiOutputTokens);
+  test("caps max output tokens sent to OpenAI and reserved in the ledger", () => {
+    const cap = askRunnerMaxOpenAiOutputTokens;
+    const cappedRequest = request(cap + 5000);
+    const pricing = { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 2 };
+
+    expect(cappedRequest.max_output_tokens).toBe(cap);
+    expect(estimateProjectedCostUsd(cappedRequest, pricing)).toBe(
+      estimateProjectedCostUsd(request(cap), pricing),
+    );
   });
 
-  test("cost estimate uses the same output token cap", () => {
-    const projected = estimateProjectedCostUsd(
-      "Runner docs",
-      "Explain resource lifecycle",
-      askRunnerMaxOpenAiOutputTokens + 5000,
-      4,
-      {
-        inputPer1M: 1,
-        cachedInputPer1M: 0.1,
-        outputPer1M: 2,
-      },
-    );
+  test("reserves for UTF-8 bytes and rounds fractional spend up", () => {
+    const pricing = { inputPer1M: 1, cachedInputPer1M: 0.1, outputPer1M: 2 };
 
-    const cappedOnly = estimateProjectedCostUsd(
-      "Runner docs",
-      "Explain resource lifecycle",
-      askRunnerMaxOpenAiOutputTokens,
-      4,
-      {
-        inputPer1M: 1,
-        cachedInputPer1M: 0.1,
-        outputPer1M: 2,
-      },
+    expect(estimateProjectedCostUsd(request(100, "é"), pricing)).toBeCloseTo(
+      estimateProjectedCostUsd(request(100, "e"), pricing) + 0.000001,
+      10,
     );
-
-    expect(projected).toBe(cappedOnly);
+    expect(
+      estimateProjectedCostUsd(request(1), {
+        inputPer1M: 0,
+        cachedInputPer1M: 0,
+        outputPer1M: 0.001,
+      }),
+    ).toBe(0.00000001);
+  });
+  test("rejects a prompt outside the bundled short-context pricing envelope", () => {
+    expect(() =>
+      estimateProjectedCostUsd(request(100, "é".repeat(140_000)), {
+        inputPer1M: 5,
+        cachedInputPer1M: 0.5,
+        outputPer1M: 30,
+        maxRatedPromptTokens: 272_000,
+      }),
+    ).toThrow(/pricing tier's input limit/);
   });
 });

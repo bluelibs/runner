@@ -150,8 +150,6 @@ describe("durable: RedisEventBus", () => {
     const handler = jest.fn(async () => {});
     await bus.subscribe("chan", handler);
 
-    // Serializer.deserialize throws Unknown type; legacy JSON.parse still returns an object,
-    // but timestamp is not coercible -> message is ignored.
     onMessage?.(
       "durable:bus:chan",
       JSON.stringify({
@@ -163,6 +161,32 @@ describe("durable: RedisEventBus", () => {
 
     await flushMicrotasks();
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("honors the configured serializer limits for plain JSON events", async () => {
+    bus = new RedisEventBus({
+      redis: redisMock,
+      serializer: new Serializer({ maxPayloadBytes: 64 }),
+    });
+    const handler = jest.fn(async () => {});
+    await bus.subscribe("chan", handler);
+
+    onMessage?.(
+      "durable:bus:chan",
+      JSON.stringify({ type: "t", payload: "x".repeat(32), timestamp: 0 }),
+    );
+    onMessage?.(
+      "durable:bus:chan",
+      JSON.stringify({ type: "t", payload: "ok", timestamp: 0 }),
+    );
+
+    await flushMicrotasks();
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({
+      type: "t",
+      payload: "ok",
+      timestamp: new Date(0),
+    });
   });
 
   it("ignores messages for other channels and after unsubscribe", async () => {
@@ -181,7 +205,7 @@ describe("durable: RedisEventBus", () => {
     const handler = jest.fn(async () => {});
     await bus.subscribe("chan", handler);
 
-    // Not a BusEvent -> falls back to legacy JSON.parse path and still ignored
+    // Not a BusEvent -> ignored
     onMessage?.("durable:bus:chan", "{}");
 
     // Not an object -> ignored

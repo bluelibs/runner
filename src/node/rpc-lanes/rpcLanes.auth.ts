@@ -103,6 +103,19 @@ export function buildRpcLaneAuthHeaders(options: {
   return headers;
 }
 
+/** Hashes the exact JSON body and context header as separate wire values. */
+export function hashRpcLaneJsonBody(
+  bodyText: string,
+  contextHeader?: string,
+): string {
+  // The domain starts with a byte excluded from JSON text and HTTP headers,
+  // so older, unframed tokens cannot authorize requests in either mode.
+  const bodyLength = Buffer.byteLength(bodyText);
+  return hashRemoteLanePayload(
+    `\0runner.rpc.json\0${bodyLength}:${bodyText}${contextHeader ?? ""}`,
+  );
+}
+
 export function authorizeRpcLaneRequest(
   req: IncomingMessage,
   lane: IRpcLaneDefinition,
@@ -129,16 +142,10 @@ export function authorizeRpcLaneRequest(
       requiredCapability: "produce",
       expectedTarget: {
         ...target,
-        // An empty bodyText means the request body was streamed and cannot be
-        // hashed byte-for-byte: the hash then covers only the async context
-        // header, which still rejects JSON-body tokens replayed against
-        // streaming endpoints. Recompute over the exact received bytes: a
-        // rewritten context header must fail the hash.
+        // A body check covers the original JSON and its async context header.
         payloadHash:
           options?.bodyText !== undefined
-            ? hashRemoteLanePayload(
-                options.bodyText + (readContextHeader(req) ?? ""),
-              )
+            ? hashRpcLaneJsonBody(options.bodyText, readContextHeader(req))
             : undefined,
       },
     });

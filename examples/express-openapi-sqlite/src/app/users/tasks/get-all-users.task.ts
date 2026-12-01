@@ -5,6 +5,11 @@ import { httpRoute } from "../../http/tags/http.tag";
 import { UserContext } from "../contexts/user.context";
 import { ApiResponse } from "../../http/types";
 import { User, UserSchema } from "../types";
+import { appConfig } from "../../app.config";
+import {
+  administratorRequiredError,
+  unauthorizedError,
+} from "../errors/auth.error";
 
 const usersResponseSchema = Match.compile({
   success: Boolean,
@@ -16,7 +21,7 @@ const usersResponseSchema = Match.compile({
  */
 export const getAllUsersTask = r
   .task("getAll")
-  .dependencies({ userService: usersRepository })
+  .dependencies({ userService: usersRepository, appConfig })
   .middleware([authMiddleware.with({ requiresAuth: true })])
   .tags([
     httpRoute.get("/api/users", {
@@ -27,11 +32,16 @@ export const getAllUsersTask = r
       responseSchema: usersResponseSchema,
     }),
   ])
-  .run(async (_, { userService }): Promise<ApiResponse<User[]>> => {
-    try {
-      // In a real app, you might check for admin role here
-      const userSession = UserContext.use();
+  .run(async (_, { userService, appConfig }): Promise<ApiResponse<User[]>> => {
+    const user = UserContext.tryUse();
+    if (!user) {
+      throw unauthorizedError.new({ message: "Authentication required" });
+    }
+    if (user.id !== appConfig.adminUserId) {
+      throw administratorRequiredError.new();
+    }
 
+    try {
       const users = await userService.getAllUsers();
 
       return {

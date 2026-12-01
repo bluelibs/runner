@@ -63,6 +63,8 @@ export async function executeDurableStep<T>(params: {
   executionLockState?: ExecutionLockState;
   upFn: (context: DurableStepContext) => Promise<T>;
   signal: AbortSignal;
+  /** Keeps internal teardown available when an attempt is cancelled or interrupted. */
+  allowAbortedAttempt?: boolean;
   downFn?: (result: T) => Promise<void>;
   compensations: DurableCompensation[];
 }): Promise<T> {

@@ -98,7 +98,8 @@ describe("createHttpMixedClient.forceSmart (unit)", () => {
         expect(String(url)).toContain("/task/plain.task");
         expect(init?.method).toBe("POST");
         return {
-          text: async () => serializer.stringify({ ok: true, result: 11 }),
+          body: new Response(serializer.stringify({ ok: true, result: 11 }))
+            .body,
         } as unknown as Response;
       },
     );

@@ -116,7 +116,7 @@ export function createLiveApi(
     body?: unknown,
   ): Promise<T> {
     const headers: Record<string, string> = {};
-    if (body !== undefined) headers["content-type"] = "application/json";
+    if (method !== "GET") headers["content-type"] = "application/json";
     const token = getToken();
     if (token) headers["authorization"] = `Bearer ${token}`;
     const response = await fetch(`${baseUrl}${path}`, {

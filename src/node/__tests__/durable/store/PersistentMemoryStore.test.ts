@@ -118,6 +118,68 @@ describe("durable: PersistentMemoryStore", () => {
     await secondStore.dispose();
   });
 
+  it("replaces a legacy snapshot with owner-only permissions and removes staging", async () => {
+    const serializer = new Serializer();
+    await fs.chmod(tempDirectory, 0o755);
+    await fs.writeFile(filePath, serializer.serialize({ version: 1 }), "utf8");
+    await fs.chmod(filePath, 0o644);
+    const store = new PersistentMemoryStore({ filePath });
+    await store.init();
+
+    const execution = createExecution("private-snapshot");
+    await store.saveExecution(execution);
+    await store.dispose();
+
+    if (process.platform !== "win32") {
+      expect((await fs.stat(filePath)).mode & 0o077).toBe(0);
+    }
+    expect(await fs.readdir(tempDirectory)).toEqual(["durable-state.json"]);
+
+    const restored = new PersistentMemoryStore({ filePath });
+    await restored.init();
+    expect(await restored.getExecution(execution.id)).toEqual(execution);
+    await restored.dispose();
+  });
+
+  it("checks the snapshot directory before loading or writing", async () => {
+    if (!process.getuid) return;
+
+    const store = new PersistentMemoryStore({ filePath });
+    await store.init();
+    await fs.chmod(tempDirectory, 0o777);
+
+    await expect(
+      new PersistentMemoryStore({ filePath }).init(),
+    ).rejects.toThrow(/writable only by that user/);
+    await expect(
+      store.saveExecution(createExecution("shared-path")),
+    ).rejects.toThrow(/writable only by that user/);
+    expect(await fs.readdir(tempDirectory)).toEqual([]);
+  });
+
+  it("requires a real snapshot directory and checks its available owner identity", async () => {
+    if (!process.getuid) return;
+
+    const linkPath = join(tempDirectory, "linked");
+    await fs.symlink(tempDirectory, linkPath);
+    await expect(
+      new PersistentMemoryStore({
+        filePath: join(linkPath, "snapshot"),
+      }).init(),
+    ).rejects.toThrow(/must be a real directory/);
+
+    const uid = process.getuid();
+    const getuid = jest.spyOn(process, "getuid").mockReturnValue(uid + 1);
+    await expect(
+      new PersistentMemoryStore({ filePath }).init(),
+    ).rejects.toThrow(/owned by the app user/);
+
+    getuid.mockReturnValue(undefined as unknown as number);
+    await expect(
+      new PersistentMemoryStore({ filePath }).init(),
+    ).resolves.toBeUndefined();
+  });
+
   it("treats missing snapshot sections as empty arrays", async () => {
     const serializer = new Serializer();
     await fs.writeFile(
@@ -179,9 +241,9 @@ describe("durable: PersistentMemoryStore", () => {
     const writeFileSpy = jest
       .spyOn(fs, "writeFile")
       .mockRejectedValue("disk-full");
-    const unlinkSpy = jest
-      .spyOn(fs, "unlink")
-      .mockRejectedValue(new Error("cleanup-failed"));
+    const cleanupSpy = jest
+      .spyOn(fs, "rm")
+      .mockRejectedValueOnce(new Error("cleanup-failed"));
     jest.spyOn(fs, "mkdir").mockResolvedValue(undefined);
     jest.spyOn(fs, "rename").mockResolvedValue(undefined);
 
@@ -203,7 +265,7 @@ describe("durable: PersistentMemoryStore", () => {
     await expect(store.saveExecution(execution)).rejects.toThrow(/disk-full/);
     expect(readFileSpy).toHaveBeenCalled();
     expect(writeFileSpy).toHaveBeenCalled();
-    expect(unlinkSpy).toHaveBeenCalled();
+    expect(cleanupSpy).toHaveBeenCalled();
   });
 
   it("coalesces pending snapshots into a single follow-up write", async () => {

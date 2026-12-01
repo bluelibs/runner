@@ -197,8 +197,8 @@ export class DependencyExtractor {
 
     return async (input: unknown, options?: IEventEmitOptions) => {
       return this.eventManager.emit(effectiveEvent, input, {
-        source: runtimeCallSource,
         ...(options ?? {}),
+        source: runtimeCallSource,
       });
     };
   }

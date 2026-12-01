@@ -64,7 +64,7 @@ export class EventLanesDiagnostics {
     await this.log("event-lanes.skip-inactive-lane", {
       ...input,
       routingDecision: "lane-not-consumed-by-profile",
-      nackRequeue: true,
+      nackRequeue: false,
     });
   }
 

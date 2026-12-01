@@ -1,6 +1,10 @@
 import { createCancellationErrorFromSignal } from "../../../../tools/abortSignals";
 import { durableExecutionInvariantError } from "../../../../errors";
 import { Match } from "../../../../tools/check";
+import {
+  EXECUTION_PAUSED_ABORT_REASON,
+  createDurablePauseInterruptionError,
+} from "../pauseInterruption";
 import type { DurableStepConcurrency } from "../interfaces/context";
 import { SuspensionSignal } from "../interfaces/context";
 import type { IDurableStore } from "../interfaces/store";
@@ -77,6 +81,9 @@ export async function acquireStepAdmission(params: {
   } catch (error) {
     if (params.signal.aborted) {
       // The attempt runner recognises typed pause/shutdown interruptions, not raw abort reasons.
+      if (params.signal.reason === EXECUTION_PAUSED_ABORT_REASON) {
+        throw createDurablePauseInterruptionError();
+      }
       throw createCancellationErrorFromSignal(
         params.signal,
         `Durable step '${params.stepId}' cancelled`,

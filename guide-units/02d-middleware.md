@@ -414,6 +414,7 @@ Notes:
 - `resources.cache.invalidateKeys(key | key[], options?)` fans out across cache-enabled tasks and deletes matching concrete storage keys.
 - `resources.cache.invalidateRefs(ref | ref[])` fans out across cache-enabled tasks and deletes matching entries.
 - `has()` is optional, but recommended when `undefined` can be a valid cached value.
+- Runner validates external cache hits against the task result schema and recomputes rejected entries. If the schema transforms results, its parser must also accept the stored output shape and preserve valid output when run again.
 
 #### Default Usage
 

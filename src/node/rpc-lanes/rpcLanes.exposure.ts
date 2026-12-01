@@ -1,4 +1,5 @@
 import { authorizeRpcLaneRequest } from "./rpcLanes.auth";
+import { jsonErrorResponse } from "../exposure/httpResponse";
 import { safeLogWarn } from "../exposure/logging";
 import { hasServedEndpoints } from "../exposure/policy";
 import { createNodeExposure } from "../exposure/createNodeExposure";
@@ -74,10 +75,21 @@ export async function startRpcLanesExposure(
             return null;
           }
           const binding = resolved.bindingsByLaneId.get(lane.id);
+          const auth = binding?.auth;
+          if (!bodyText && auth && auth.mode !== "none") {
+            // A legacy stream token signed an empty body and could otherwise
+            // still authorize a JSON task call without any request payload.
+            const streaming = bodyText === undefined;
+            return jsonErrorResponse(
+              streaming ? 415 : 400,
+              "JWT-authenticated RPC tasks require a JSON request body",
+              streaming ? "UNSUPPORTED_MEDIA_TYPE" : "INVALID_JSON",
+            );
+          }
           return authorizeRpcLaneRequest(
             req,
             lane,
-            binding?.auth,
+            auth,
             {
               kind: "rpc-task",
               targetId: taskId,

@@ -1323,6 +1323,19 @@ const durableRegistration = durable.with({
 
 Resource IDs derive key prefixes. Use different `.fork("id")` values to run multiple durable apps on the same Redis/RabbitMQ.
 
+### RabbitMQ Delivery Authentication
+
+Set the same `queue.deliverySigningKey` on each producer and consumer to
+authorize RabbitMQ delivery exhaustion to mark the related execution failed.
+Use a shared secret of at least 32 bytes. When signing is enabled, workers
+accept only authenticated envelopes. Drain unsigned deliveries before enabling
+signing or replacing the key. Without signing, workers can process deliveries
+and the broker can dead-letter them, while the durable store retains execution
+state on delivery exhaustion. Use signing when other broker identities can
+publish to the queue. Restrict access to signed deliveries through RabbitMQ
+permissions, since a signature authenticates the producer and delivery fields
+without making the delivery single-use.
+
 ### Redis Streams Queue
 
 Both `redisWorkflow` and `postgresWorkflow` support Redis Streams for work
@@ -1390,7 +1403,9 @@ a caller-provided `PgPoolLike`, pass `postgres.connectionString` or `postgres.po
 alongside it to configure the listener separately. A pool-only configuration uses
 local notifications and store polling. Set `eventBus: { postgres: false }` to opt
 out, or set `redis: { url }` to select Redis Pub/Sub. Configure `queue` independently
-to hand execution off to RabbitMQ or Redis Streams workers.
+to hand execution off to RabbitMQ or Redis Streams workers. Workers confirm
+pause and cancellation against the durable store before acting on Redis
+notifications.
 
 Waiters re-read the store when notified and fall back to polling every
 5 seconds with native notifications, or every 500 ms with the other bus options.

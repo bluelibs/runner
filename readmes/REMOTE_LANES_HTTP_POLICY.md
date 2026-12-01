@@ -95,9 +95,11 @@ Task requests wrap payloads as `{ input: <value> }`. Event requests use `{ paylo
 - **Anonymous access**: If no token and no validators exist, RPC lanes HTTP exposure fails closed by default with `500 AUTH_NOT_CONFIGURED`. Set `auth.allowAnonymous: true` to explicitly allow unauthenticated access.
 - **Dynamic headers**: Clients can override per-request headers via `options.headers` and mutate headers in `onRequest({ headers })`.
 - **Allow-Lists**: Server restricts to configured exposure allow-list sources (`rpcLanesResource` serve topology in `mode: "network"`). `auth.allowAnonymous` does not widen this allow-list. Unknown IDs → 403 Forbidden.
-- **Lane authorization**: For served RPC lanes with binding auth enabled, token verification is lane-specific and happens before task/event execution.
+- **Lane authorization**: For served RPC lanes with binding auth enabled, token verification is lane-specific and checks the original UTF-8 JSON text before deserialization. JWT-authenticated tasks require a JSON request body. For multipart and raw uploads, use a separate lane with `binding.auth: { mode: "none" }` and enforce access through exposure-level HTTP authentication. Upgrade signed RPC clients and servers together because the token digest now frames the JSON body and context header as separate wire values.
 - **Served endpoints required**: RPC-lanes-owned HTTP exposure only starts when the active profile serves at least one RPC task or event. If nothing is served, startup skips HTTP exposure and logs `rpc-lanes.exposure.skipped`; `auth.allowAnonymous` does not force exposure to boot.
 - **Auth audit logs**: Failed authentication attempts are logged (`exposure.auth.failure`) with request metadata and correlation id.
+
+Custom JWT signers compute the RPC payload hash as SHA-256 encoded in base64url. The input is the UTF-8 encoding of `"\0runner.rpc.json\0" + bodyByteLength + ":" + bodyText + contextHeader`, with the decimal byte count of the JSON body and an empty string when the context header is absent.
 
 ### Header Reference
 
@@ -116,7 +118,7 @@ Task requests wrap payloads as `{ input: <value> }`. Event requests use `{ paylo
 - **JSON Errors**: Enveloped when the response has not started yet; once a stream/response is written, subsequent errors are best-effort only.
 - **Sanitization**: For `500` errors, RPC lanes HTTP exposure sanitizes the payload to avoid leaking sensitive internals:
   - `error.message` becomes `"Internal Error"` unless the server recognized a typed error.
-  - typed errors may preserve `error.id`, `error.data`, and the typed error message.
+  - typed errors may preserve `error.id`, `error.data`, and the typed error message. Durable execution failures use the generic internal error envelope and keep stored causes on the server.
 - **Common Codes**:
   | HTTP | error.code | Description |
   |------|------------|-------------|
@@ -129,6 +131,7 @@ Task requests wrap payloads as `{ input: <value> }`. Event requests use `{ paylo
   | 404 | NOT_FOUND | Task/event not found (after allow-list checks). |
   | 405 | METHOD_NOT_ALLOWED | Non-POST (except discovery). |
   | 413 | PAYLOAD_TOO_LARGE | JSON/multipart exceeded configured limits. |
+  | 415 | UNSUPPORTED_MEDIA_TYPE | A JWT-authenticated task received a multipart or raw streaming request. |
   | 499 | REQUEST_ABORTED | Client aborted/closed the request. |
   | 500 | INTERNAL_ERROR | Task exception or server error (sanitized). |
   | 500 | STREAM_ERROR | Multipart stream error (sanitized). |
@@ -222,7 +225,7 @@ Server primarily routes by `Content-Type`. If the header is omitted, requests fa
   - Meta Precedence: Manifest overrides part headers (e.g., name/type).
   - All expected files must arrive; unconnected → 500/MISSING_FILE_PART.
   - Single-use streams: `resolve()` consumes once.
-- **Limits**: Defaults are 20MB per file, 10 files, 100 fields, 1MB per field (`http.limits.multipart`); over-limit returns 413/PAYLOAD_TOO_LARGE.
+- **Limits**: Defaults are 20MB per file, 10 files, 100 fields, 1MB per field (`http.limits.multipart`); partial overrides retain the remaining defaults. Over-limit returns 413/PAYLOAD_TOO_LARGE.
 - **Client Prep**: Universal/fetch clients use `buildUniversalManifest`; the Node smart client builds the equivalent manifest through its Node upload path.
 - **Limitations**: Browser: Blobs/FormData. Node: Buffers/streams.
 
@@ -251,7 +254,8 @@ Server primarily routes by `Content-Type`. If the header is omitted, requests fa
 ### Abort and Timeouts
 
 - **Client**: Set `timeoutMs` → `AbortController` (signal aborts request). Buffered JSON and universal multipart requests share timeout/caller-cancellation handling and listener cleanup.
-- **RPC Call Budget**: Optional binding `retry.totalTimeoutMs` bounds all attempts and delays, including single-attempt uploads. A completed smart-client stream response needs a separate policy for later consumption. RPC calls retain three total attempts by default; non-idempotent callers must choose `maxAttempts: 1` or provide deduplication. `Retry-After` on HTTP transport errors sets the minimum retry delay without extending the call budget.
+- **RPC Call Budget**: Optional binding `retry.totalTimeoutMs` bounds all attempts and delays, including single-attempt uploads. A completed smart-client stream response needs a separate policy for later consumption. RPC calls default to one attempt. Set a higher `maxAttempts` for idempotent or deduplicated calls. `Retry-After` on HTTP transport errors sets the minimum retry delay without extending the call budget.
+- Buffered responses have a 16 MiB limit across built-in clients, configurable with the positive integer `maxResponseBytes`. Clients stop reading and throw `RESPONSE_TOO_LARGE` before deserializing a larger body. A custom `fetchImpl` must provide the standard `Response.body` stream or `null` for an empty body. Directly returned Node streams are subject to the caller's consumption policy.
 - **Server**: Wires signal to task (`useRpcLaneRequestContext().signal`); aborts streams.
 - **Response**: 499/REQUEST_ABORTED on abort.
 - **Hook**: Tasks check `signal.aborted` or listen for "abort".

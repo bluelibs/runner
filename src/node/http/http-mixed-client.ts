@@ -23,6 +23,8 @@ export interface MixedHttpClientConfig {
   baseUrl: string; // ex: http://localhost:7070/__runner
   auth?: MixedHttpClientAuthConfig;
   timeoutMs?: number;
+  /** Maximum buffered response bytes. Defaults to 16 MiB. */
+  maxResponseBytes?: number;
   // Only used by the JSON path
   fetchImpl?: typeof fetch;
   /**
@@ -87,6 +89,7 @@ export function createHttpMixedClient(
     baseUrl,
     auth: cfg.auth,
     timeoutMs: cfg.timeoutMs,
+    maxResponseBytes: cfg.maxResponseBytes,
     fetchImpl: cfg.fetchImpl,
     serializer: cfg.serializer,
     onRequest: cfg.onRequest,
@@ -97,6 +100,7 @@ export function createHttpMixedClient(
     baseUrl,
     auth: cfg.auth,
     timeoutMs: cfg.timeoutMs,
+    maxResponseBytes: cfg.maxResponseBytes,
     serializer: cfg.serializer,
     onRequest: cfg.onRequest,
     contexts: cfg.contexts,

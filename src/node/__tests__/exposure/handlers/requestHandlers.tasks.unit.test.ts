@@ -59,6 +59,7 @@ describe("requestHandlers - task handling", () => {
   });
 
   it("returns authorizeTaskBody response before task execution", async () => {
+    const parse = jest.spyOn(serializer, "parse");
     const runSpy = jest.fn(async () => "ok");
     const deps = createRequestHandlersDeps(serializer, {
       store: {
@@ -91,6 +92,8 @@ describe("requestHandlers - task handling", () => {
     await handleTask(req, res);
     expect(runSpy).not.toHaveBeenCalled();
     expect(res._status).toBe(401);
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
   });
 
   it("forwards the request abort signal into task execution", async () => {

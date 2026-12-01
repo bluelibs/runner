@@ -30,7 +30,7 @@ Registered pieces:
 - docs prompt resource
 - OpenAI client resource
 - OpenAI semaphore resource
-- ask-task budget middleware
+- ask-task input and rate-limit middleware
 - ask tasks
 - HTTP route tag
 - admin/health endpoint tasks
@@ -49,6 +49,7 @@ Relevant files:
 - `src/app/ai/ask-runner-request.ts`
 - `src/app/ai/ask-runner.middleware.ts`
 - `src/app/ai/ask-runner.task.ts`
+- `src/app/ai/ask-runner.openai.ts`
 - `src/app/ai/openai-stream.ts`
 
 Responsibilities:
@@ -62,18 +63,14 @@ Responsibilities:
 - `ask-runner.middleware.ts`
   - owns query normalization
   - owns input length validation
-  - owns budget preflight and IP limit enforcement
-  - owns final usage accounting
-- `ask-runner.task.ts`
-  - owns the actual OpenAI call
-  - keeps retry/circuit/timeout around the task
-  - uses a separate streaming task because streaming and non-streaming have different contracts
+  - enforces per-IP request limits
+- `ask-runner.task.ts` and `stream-ask-runner.task.ts`
+  - own the provider calls and their distinct output contracts
+- `ask-runner.openai.ts`
+  - bounds admission, reserves spend before the provider call, and holds a permit through completion or stream cleanup
+  - enforces a shared deadline and settles recorded usage or reserved cost on every exit
 - `openai-stream.ts`
-  - consumes OpenAI stream events and writes markdown deltas to a provided writer
-
-Design decision:
-
-- Budget admission and usage recording were intentionally moved out of the HTTP resource and into task middleware so the task boundary is the policy boundary.
+  - consumes stream events, reports terminal usage, and writes markdown deltas to a cancellation-aware writer
 
 ### HTTP path
 
@@ -104,7 +101,7 @@ Responsibilities:
   - carries route metadata for the tagged router
 - `query-request.ts`
   - should stay a transport helper
-  - currently extracts `{ query, ip }` and contains projected-cost estimation helper used by task middleware
+  - extracts `{ query, ip }`
 - `stream-html-page.ts`
   - owns the static browser viewer served by `/stream-html`
   - keeps client-side markdown rendering separate from route wiring
@@ -152,7 +149,6 @@ Reason:
 
 - non-streaming returns a final typed object
 - streaming writes incrementally to a sink
-- retry semantics differ
 - error handling differs once bytes are sent
 
 ## Important Behavior
@@ -169,17 +165,10 @@ The IP is passed from HTTP because rate limiting is transport-derived.
 
 ### Budget enforcement
 
-Budget and rate limits are enforced in `askRunnerBudgetMiddleware`, not in the route.
-
-That middleware:
-
-- trims the query
-- rejects empty input
-- rejects overly long input
-- computes projected cost
-- enforces IP minute/hour/day limits
-- enforces day budget admission
-- records usage after successful completion
+Task middleware enforces input limits and per-IP rate limits. The shared OpenAI
+call helper reserves budget immediately before a single provider attempt and holds
+the semaphore permit through result consumption. When the provider omits usage,
+the ledger charges the reservation. Pending requests also have a bounded queue.
 
 ### Prompt stance
 
@@ -193,7 +182,7 @@ The assistant is intentionally:
 
 If you change the prompt, update `src/__tests__/prompt.test.ts`.
 
-## Known Weak Spots / Future Work
+## Request lifetime
 
 These are important if you are modifying the example:
 
@@ -215,18 +204,9 @@ If you change IP handling:
 
 ### Streaming disconnect handling
 
-Current `/stream` still has a known correctness/security gap:
-
-- if the client disconnects mid-stream, upstream spend may continue
-- final usage accounting may be skipped on disconnect/error paths
-
-Safer future direction:
-
-- create an `AbortController` per stream request
-- cancel the OpenAI request when the HTTP client disconnects
-- ensure usage or at least estimated spend is recorded even on partial-stream failure
-
-If you touch streaming, review `src/app/ai/openai-stream.ts` and `src/app/http/http.resource.ts` together.
+The HTTP adapter aborts on response close. The task combines that signal with
+its provider deadline and passes it through semaphore admission, the OpenAI SDK
+call, and stream writes. Any reported terminal usage survives a failed stream.
 
 ## Testing
 

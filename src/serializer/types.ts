@@ -123,12 +123,21 @@ export interface SerializerOptions {
   schemas?: readonly SerializerSchemaClass[];
   /** Maximum recursion depth allowed during serialize/deserialize */
   maxDepth?: number;
+  /** Maximum UTF-8 bytes read by deserialize/parse. Defaults to 16 MiB. */
+  maxPayloadBytes?: number;
+  /**
+   * Limits JSON containers and separators before parsing, and separately limits
+   * cumulative typed payload entries during hydration. Defaults to 1,000,000.
+   */
+  maxPayloadEntries?: number;
+  /** Maximum decimal digits in each deserialized bigint. Defaults to 16,384. */
+  maxBigIntDigits?: number;
   /** Restrict deserialization to this list of type IDs */
   allowedTypes?: readonly string[];
   /**
    * Controls which Symbol payloads may be deserialized.
-   * Defaults to `allow-all`, accepting well-known symbols and global `Symbol.for` keys.
-   * Use `well-known-only` or `disabled` to restrict symbol deserialization explicitly.
+   * Defaults to `well-known-only`. Use `allow-all` to restore global `Symbol.for`
+   * keys from trusted payloads, or `disabled` to reject all symbols.
    */
   symbolPolicy?: SymbolPolicy;
   /** Maximum accepted RegExp pattern length during deserialization */

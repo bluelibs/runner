@@ -243,7 +243,7 @@ describe("auth resource", () => {
 
     // Register auth with env resource that has undefined NODE_ENV
     const rr = await buildTestRunner({
-      register: [auth.with({})],
+      register: [auth.with({ secret: "test-production-signing-key" })],
     });
     try {
       const a = rr.getResourceValue(auth);
@@ -318,8 +318,6 @@ describe("auth resource", () => {
           env: mockEnv,
         })
         .init(async (cfg, { logger, env }): Promise<AuthValue> => {
-          const secret =
-            cfg.secret || process.env.AUTH_SECRET || "dev-secret-change-me";
           const cookieName = cfg.cookieName || "auth";
           const defaultExpiry = cfg.tokenExpiresInSeconds ?? 60 * 60 * 24 * 7;
           const isProd =
@@ -369,8 +367,6 @@ describe("auth resource", () => {
           logger: resources.logger,
         })
         .init(async (cfg, { logger }): Promise<AuthValue> => {
-          const secret =
-            cfg.secret || process.env.AUTH_SECRET || "dev-secret-change-me";
           const cookieName = cfg.cookieName || "auth";
           const defaultExpiry = cfg.tokenExpiresInSeconds ?? 60 * 60 * 24 * 7;
           const envValue: any = undefined;

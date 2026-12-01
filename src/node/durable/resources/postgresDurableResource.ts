@@ -111,7 +111,13 @@ export const postgresDurableResource = r
       });
     const durableLogger = baseLogger.with({ source: "durable.postgres" });
 
-    const queue = createDurableQueue(config.queue, isolation, durableLogger);
+    const queue = createDurableQueue(
+      config.queue,
+      isolation,
+      durableLogger,
+      undefined,
+      config.execution?.maxAttempts,
+    );
 
     const storeNamespace = storeConfig?.namespace ?? isolation.namespace;
     const postgresBus =

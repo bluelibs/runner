@@ -53,6 +53,25 @@ export function getPauseState(
 }
 
 /**
+ * A resumed run retains its authoritative pause stamp. An old attempt still
+ * needs to park if resume beat the bus notification or polling read.
+ */
+export function getAttemptPauseState(
+  execution: Execution<unknown, unknown> | null,
+): ExecutionPauseState | null {
+  if (
+    execution?.status === ExecutionStatus.Running &&
+    execution.pausedAt !== undefined
+  ) {
+    return {
+      reason: EXECUTION_PAUSED_ABORT_REASON,
+      pausedAtMs: execution.pausedAt.getTime(),
+    };
+  }
+  return getPauseState(execution);
+}
+
+/**
  * Whether a pause abort applies to an attempt. An attempt that started from
  * the very same pause stamp was launched after that pause was resumed, so a
  * late or re-issued abort for it must spare the attempt. Comparing stamps

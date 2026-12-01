@@ -23,7 +23,8 @@ The parent [../AGENTS.md](../AGENTS.md) covers low-level definers.
 - [tag](tag), [error](error), [asyncContext](asyncContext), and
   [middleware](middleware) hold their corresponding fluent surfaces.
 - [rpcLane](rpcLane) and [eventLane](eventLane) define lane authoring and topology;
-  RPC HTTP client authoring helpers also live in `rpcLane`.
+  RPC HTTP client authoring helpers also live in `rpcLane`, where built-in
+  presets forward the buffered response limit to their clients.
 - [core.ts](core.ts) contains shared builder snapshot interfaces.
 - [shared/mergeUtils.ts](shared/mergeUtils.ts) merges dependencies and arrays;
   [shared/snapshotMetadata.ts](shared/snapshotMetadata.ts) isolates metadata snapshots.

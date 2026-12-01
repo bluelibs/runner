@@ -93,8 +93,9 @@ describe("Serializer tree validation coverage", () => {
       expect(serializer.parse(serializer.stringify(Symbol.iterator))).toBe(
         Symbol.iterator,
       );
-      const symbolForPayload = serializer.stringify(Symbol.for("x"));
-      expect(serializer.parse(symbolForPayload)).toBe(Symbol.for("x"));
+      const trusted = new Serializer({ symbolPolicy: "allow-all" });
+      const symbolForPayload = trusted.stringify(Symbol.for("x"));
+      expect(trusted.parse(symbolForPayload)).toBe(Symbol.for("x"));
       expect(() => serializer.stringify(Symbol("x"))).toThrow(
         /unique symbols/i,
       );

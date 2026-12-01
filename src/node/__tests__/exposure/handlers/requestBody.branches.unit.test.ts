@@ -1,5 +1,7 @@
-import { readRequestBody } from "../../../exposure/requestBody";
+import { readJsonBody, readRequestBody } from "../../../exposure/requestBody";
 import { cancellationError } from "../../../../errors";
+import { Serializer } from "../../../../serializer";
+import { createMockReq } from "./requestHandlers.test.utils";
 
 function createReqStub(noopOff = false) {
   const listeners: Record<string, Function[]> = {};
@@ -174,5 +176,30 @@ describe("requestBody branches", () => {
       "end",
       "error",
     ]);
+  });
+});
+
+describe("JSON request authorization", () => {
+  it("checks an empty body before returning it to the handler", async () => {
+    const authorize = jest.fn(() => null);
+    const req = createMockReq({ body: null });
+
+    await expect(
+      readJsonBody(req, undefined, new Serializer(), undefined, authorize),
+    ).resolves.toEqual({ ok: true, value: undefined });
+    expect(authorize).toHaveBeenCalledWith("");
+  });
+
+  it("rejects malformed UTF-8 before interpreting JSON or authorizing its text", async () => {
+    const authorize = jest.fn(() => null);
+    const serializer = new Serializer();
+    const parse = jest.spyOn(serializer, "parse");
+    const req = createMockReq({ body: Buffer.from([0xff]) });
+
+    await expect(
+      readJsonBody(req, undefined, serializer, undefined, authorize),
+    ).resolves.toMatchObject({ ok: false, response: { status: 400 } });
+    expect(authorize).not.toHaveBeenCalled();
+    expect(parse).not.toHaveBeenCalled();
   });
 });

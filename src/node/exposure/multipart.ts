@@ -127,19 +127,26 @@ export interface MultipartLimits {
   headerPairs?: number;
 }
 
-const DEFAULT_LIMITS: MultipartLimits = {
+const DEFAULT_LIMITS = {
   fileSize: 20 * 1024 * 1024, // 20MB
   files: 10,
   fields: 100,
   fieldSize: 1 * 1024 * 1024, // 1MB
-};
+} satisfies MultipartLimits;
 
 export async function parseMultipartInput(
   req: MultipartRequest,
   signal: AbortSignal | undefined,
   serializer: SerializerLike,
-  limits: MultipartLimits = DEFAULT_LIMITS,
+  providedLimits: MultipartLimits = {},
 ): Promise<MultipartResult> {
+  const limits = {
+    ...providedLimits,
+    fileSize: providedLimits.fileSize ?? DEFAULT_LIMITS.fileSize,
+    files: providedLimits.files ?? DEFAULT_LIMITS.files,
+    fields: providedLimits.fields ?? DEFAULT_LIMITS.fields,
+    fieldSize: providedLimits.fieldSize ?? DEFAULT_LIMITS.fieldSize,
+  };
   const files = new Map<string, FileEntry>();
   let manifestRaw = "";
   let manifestBytes = 0;
@@ -170,8 +177,7 @@ export async function parseMultipartInput(
   ): FileEntry => {
     let entry = files.get(id);
     if (!entry) {
-      const maxFiles = limits.files;
-      if (typeof maxFiles === "number" && files.size >= maxFiles) {
+      if (files.size >= limits.files) {
         throw createMultipartLimitError(
           payloadTooLarge("Files limit exceeded"),
         );
@@ -251,15 +257,12 @@ export async function parseMultipartInput(
   }
 
   const appendManifestChunk = (chunk: string): boolean => {
-    const maxFieldSize = limits.fieldSize;
-    if (typeof maxFieldSize === "number") {
-      const chunkBytes = Buffer.byteLength(chunk, "utf8");
-      if (manifestBytes + chunkBytes > maxFieldSize) {
-        fail(payloadTooLarge("Field limit exceeded"));
-        return false;
-      }
-      manifestBytes += chunkBytes;
+    const chunkBytes = Buffer.byteLength(chunk, "utf8");
+    if (manifestBytes + chunkBytes > limits.fieldSize) {
+      fail(payloadTooLarge("Field limit exceeded"));
+      return false;
     }
+    manifestBytes += chunkBytes;
     manifestRaw += chunk;
     return true;
   };

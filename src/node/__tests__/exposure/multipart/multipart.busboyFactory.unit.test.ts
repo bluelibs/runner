@@ -28,6 +28,36 @@ describe("multipart busboy interop branches", () => {
     expect(out.ok).toBe(false);
   });
 
+  it.each(["files", "fields", "fileSize", "fieldSize"] as const)(
+    "keeps all other default limits when %s is overridden",
+    async (key) => {
+      jest.resetModules();
+
+      const factory = jest.fn(() => new PassThrough());
+      jest.doMock("busboy", () => factory);
+      const { parseMultipartInput } = require("../../../exposure/multipart");
+      const req = createReq();
+      const result = parseMultipartInput(req, undefined, new Serializer(), {
+        files: undefined,
+        fields: undefined,
+        [key]: 1,
+      });
+      req.end();
+      await result;
+
+      expect(factory).toHaveBeenCalledWith({
+        headers: req.headers,
+        limits: {
+          fileSize: 20 * 1024 * 1024,
+          files: 10,
+          fields: 100,
+          fieldSize: 1024 * 1024,
+          [key]: 1,
+        },
+      });
+    },
+  );
+
   it("uses Busboy CJS export when default export is absent", async () => {
     jest.resetModules();
 

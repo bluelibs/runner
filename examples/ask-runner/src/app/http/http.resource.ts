@@ -4,11 +4,19 @@ import express, { type Request, type Response } from "express";
 import { r, resources } from "@bluelibs/runner";
 
 import { askRunnerTask } from "../ai/ask-runner.task";
+import type {
+  AskRunnerInput,
+  StreamAskRunnerInput,
+} from "../ai/ask-runner.contract";
 import { streamAskRunnerTask } from "../ai/stream-ask-runner.task";
 import { appConfig } from "../config/app-config.resource";
 import { missingConfigError } from "../errors";
 import { prepareQueryRequest } from "./query-request";
 import { buildStreamHtmlPage } from "./stream-html-page";
+import {
+  runUntilResponseCloses,
+  writeResponseChunk,
+} from "./response-cancellation";
 
 const streamHtmlContentSecurityPolicy = [
   "default-src 'none'",
@@ -123,16 +131,12 @@ export const httpServer = r
 export function registerExplicitHttpRoutes(
   app: express.Express,
   deps: {
-    runAskRunnerTask: (input: { query: string; ip: string }) => Promise<{
+    runAskRunnerTask: (input: AskRunnerInput) => Promise<{
       markdown: string;
       model: string;
       usage: { input_tokens?: number; output_tokens?: number } | null;
     }>;
-    runStreamAskRunnerTask: (input: {
-      query: string;
-      ip: string;
-      writer: { write(chunk: string): Promise<void> };
-    }) => Promise<{
+    runStreamAskRunnerTask: (input: StreamAskRunnerInput) => Promise<{
       model: string;
       usage: { input_tokens?: number; output_tokens?: number } | null;
     }>;
@@ -151,9 +155,10 @@ export function registerExplicitHttpRoutes(
 
   app.get("/", async (req, res) => {
     const request = prepareQueryRequest(req);
-    const result = await deps.runAskRunnerTask(request);
-
-    res.type("text/markdown; charset=utf-8").send(result.markdown);
+    await runUntilResponseCloses(res, async (signal) => {
+      const result = await deps.runAskRunnerTask({ ...request, signal });
+      res.type("text/markdown; charset=utf-8").send(result.markdown);
+    });
   });
 
   app.get("/stream", async (req, res) => {
@@ -162,24 +167,17 @@ export function registerExplicitHttpRoutes(
     res.status(200);
     res.setHeader("Content-Type", "text/markdown; charset=utf-8");
 
-    const result = await deps.runStreamAskRunnerTask({
-      ...request,
-      writer: {
-        write: async (chunk) => {
-          await new Promise<void>((resolve, reject) => {
-            res.write(chunk, (error) => {
-              if (error) {
-                reject(error);
-                return;
-              }
-              resolve();
-            });
-          });
+    await runUntilResponseCloses(res, async (signal) => {
+      await deps.runStreamAskRunnerTask({
+        ...request,
+        signal,
+        writer: {
+          write: (chunk, writeSignal) =>
+            writeResponseChunk(res, chunk, writeSignal),
         },
-      },
+      });
+      res.end();
     });
-
-    res.end();
   });
 
   app.get("/stream-html", (_req, res) => {
@@ -198,6 +196,7 @@ export function registerHttpErrorHandler(app: express.Express): void {
       res: Response,
       _next: express.NextFunction,
     ) => {
+      if (res.destroyed) return;
       if (res.headersSent) {
         res.end();
         return;

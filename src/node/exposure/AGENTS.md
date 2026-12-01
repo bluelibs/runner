@@ -32,14 +32,16 @@ Serving policy is supplied by RPC lanes; this directory applies that snapshot.
 - Resolve endpoint ids and source resource ids through Store lookup before policy
   checks/execution. Keep canonical definition ids distinct from request audit ids.
 - Authentication, endpoint allowlist, and authorization precede task/event execution.
-  Body authorization hashes exact received JSON bytes, not reserialized payloads.
-  Multipart/raw streaming authorization uses the matching empty-body convention.
+  JSON body authorization verifies the original UTF-8 bytes before deserialization.
+  Lane JWT authorization requires a JSON body for tasks. Stream requests are
+  rejected before multipart parsing or task execution.
 - Tasks support JSON, multipart, and raw octet streams. Raw requests remain readable
   via exposure context. Events use JSON/user contexts; they do not get task request context.
 - Multipart parsing exposes input before upload completion; handlers must await
   `finalize` before reporting success, and propagate limits, missing files, and aborts.
+  Partial multipart overrides retain Runner's defaults for omitted limits.
 - Disconnect signals reach execution/body readers. Avoid a second response after
-  headers/end; generic internal failures must not expose stack traces/private messages.
+  headers/end; generic internal failures and durable execution diagnostics stay private.
 - Returning final event payload is unsupported for parallel events.
 - External server attachment returns a detacher; closing exposure detaches its own
   listeners and stops its owned listening server without closing an external server.

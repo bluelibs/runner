@@ -1,5 +1,6 @@
 import { taskMiddlewareBuilder } from "../../../definers/builders/middleware";
 import { journal as journalHelper } from "../../../models/ExecutionJournal";
+import { ValidationHelper } from "../../../models/middleware/ValidationHelper";
 import { Match } from "../../../tools/check";
 import type { ExecutionJournal } from "../../../types/executionJournal";
 import type { ValidationSchemaInput } from "../../../types/utilities";
@@ -18,6 +19,7 @@ import {
   type IdentityScopedMiddlewareConfig,
 } from "../identityScope.shared";
 import { retryTaskMiddleware } from "../retry.middleware";
+import { isBuiltInCacheProvider } from "./shared";
 import {
   cacheResource,
   createCacheInstance,
@@ -220,7 +222,27 @@ export const cacheMiddleware = taskMiddlewareBuilder("cache")
       identityContext?.tryUse,
     );
 
-    const cacheHit = await cacheHolderForTask.getEntry(key);
+    let cacheHit = await cacheHolderForTask.getEntry(key);
+    if (cacheHit && !isBuiltInCacheProvider(cache.cacheProvider)) {
+      try {
+        cacheHit = {
+          value: ValidationHelper.validateResult(
+            cacheHit.value,
+            task!.definition.resultSchema,
+            taskId,
+            "Task",
+          ),
+        };
+      } catch {
+        // A provider can return data written outside this task's result schema.
+        cacheHit = undefined;
+        try {
+          await cacheHolderForTask.invalidateKeys([key]);
+        } catch {
+          // A successful recomputation can still replace the rejected entry.
+        }
+      }
+    }
 
     if (cacheHit) {
       journal.set(cacheMiddleware.journalKeys.hit, true, { override: true });

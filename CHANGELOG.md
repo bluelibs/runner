@@ -7,6 +7,16 @@
 - `postgresWorkflow` uses native PostgreSQL result and command notifications by default when connection settings are available and Redis is omitted. This opens one dedicated listener session per resource and changes the wait polling fallback from 500 ms to 5 seconds. Deployments using transaction pooling can supply a session-capable listener connection or set `eventBus.postgres: false`. Pool-only and Redis configurations retain their polling defaults.
 - Result polling rejects intervals outside the supported Node timer range of 1 to 2147483647 milliseconds.
 
+### Security and Migration
+
+- Durable workers verify persisted pause and cancellation state before interrupting an attempt. RabbitMQ deliveries can terminalize an execution on delivery exhaustion only when the producer authenticates them. Configure the same `queue.deliverySigningKey` on all RabbitMQ producers and consumers for this behavior. Drain existing unsigned messages before enabling signing. Trusted custom queues can declare `canFailExecutionOnExhaustion: true` after authenticating the delivery. Redis Streams and unsigned RabbitMQ use broker-level settlement and durable recovery.
+- Custom durable task executors receive schema-parsed inputs. Executors that already validate through their own execution pipeline can declare `validatesTaskInput: true`.
+- Deserialization bounds payload size and revival work. The default symbol policy accepts well-known symbols. Use `symbolPolicy: "allow-all"` only for trusted data that needs registered global symbols.
+- Network RPC calls make one attempt by default. Configure `retry.maxAttempts` for operations that can safely repeat. Buffered HTTP responses have a configurable byte limit.
+- Signed RPC clients and servers must upgrade together to use the updated request binding. Signed streaming and multipart RPC requests are rejected until the transport can verify content before invoking the task.
+- Persistent memory snapshots require a trusted parent directory. On Unix, the directory must be owned by the application user and only that user may have write permission. Temporary upload copies live in their own private directory. Remove that directory after consuming the file.
+- The example apps now use safer signing and proxy defaults, enforce administrator privileges for the Express user listing, and validate Studio browser request origins.
+
 ## 6.10.0 - 2026-11-25
 
 Workflows that survive crashes, stores that speak SQL, and a framework that got noticeably leaner. Highlights: SQLite and PostgreSQL durable stores, receipt retention, workflow commands/versioning/replay tooling, cluster recovery, durable events, and a faster hot path.

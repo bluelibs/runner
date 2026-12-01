@@ -1,7 +1,13 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { r } from "../../../../..";
 import { DurableService } from "../../../../durable/core/DurableService";
+import { DurableOperator } from "../../../../durable/core/DurableOperator";
+import type { IDurableContext } from "../../../../durable/core/interfaces/context";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
-import { SpyQueue } from "../../helpers/DurableService.unit.helpers";
+import {
+  createTaskExecutor,
+  SpyQueue,
+} from "../../helpers/DurableService.unit.helpers";
 
 function rejectingTask(id: string) {
   return r
@@ -59,6 +65,49 @@ describe("durable: input validated before persist", () => {
 
     const execution = await store.getExecution(executionId);
     expect(execution?.input).toEqual({ orderId: "o1" });
+  });
+
+  it("passes parsed input to custom executors for starts, schedules, and replay", async () => {
+    const store = new MemoryStore();
+    const task = r
+      .task<{ orderId: string }>("custom-executor-input")
+      .inputSchema({
+        parse: ({ orderId }: { orderId: string }) => ({ orderId }),
+      })
+      .run(async (input) => input)
+      .build();
+    const contexts = new AsyncLocalStorage<IDurableContext>();
+    const handler = jest.fn(async (input: unknown) => {
+      const context = contexts.getStore();
+      if (!context) throw new Error("Missing durable context");
+      return context.step("save-order", async () => input);
+    });
+    const service = new DurableService({
+      store,
+      tasks: [task],
+      taskExecutor: createTaskExecutor({ [task.id]: handler }),
+      contextProvider: (context, run) => contexts.run(context, run),
+    });
+    const source = { orderId: "o1", note: "source only" };
+
+    const executionId = await service.start(task, source);
+    await service.schedule(task, source, {
+      id: "custom-executor-once",
+      at: new Date(0),
+    });
+    const [timer] = await store.getReadyTimers();
+    await service.handleTimer(timer);
+    const fixture = await new DurableOperator(store).exportReplay(executionId);
+    expect(await service.replay(task, fixture)).toMatchObject({
+      compatible: true,
+    });
+
+    expect(handler.mock.calls).toEqual([
+      [{ orderId: "o1" }],
+      [{ orderId: "o1" }],
+      [{ orderId: "o1" }],
+    ]);
+    expect((await store.getExecution(executionId))?.input).toEqual(source);
   });
 
   it("schedule() validates before persist without storing a schema projection", async () => {

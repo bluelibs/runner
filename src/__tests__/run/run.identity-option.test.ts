@@ -172,13 +172,13 @@ describe("run(..., { identity })", () => {
     }
   });
 
-  it("keeps identity readers isolated per runtime when multiple runtimes use different contexts", async () => {
+  it("keeps identity readers isolated when runtimes use different contexts with the same id", async () => {
     const identityA = r
-      .asyncContext<{ tenantId: string }>("identity-run-option-isolated-a")
+      .asyncContext<{ tenantId: string }>("identity-run-option-isolated")
       .configSchema({ tenantId: String })
       .build();
     const identityB = r
-      .asyncContext<{ tenantId: string }>("identity-run-option-isolated-b")
+      .asyncContext<{ tenantId: string }>("identity-run-option-isolated")
       .configSchema({ tenantId: String })
       .build();
 
@@ -205,6 +205,16 @@ describe("run(..., { identity })", () => {
 
     const runtimeA = await run(appA, { identity: identityA });
     const runtimeB = await run(appB, { identity: identityB });
+
+    await identityA.provide({ tenantId: "acme" }, async () => {
+      await expect(runtimeB.runTask(guarded)).rejects.toThrow();
+      await identityB.provide({ tenantId: "globex" }, async () => {
+        await Promise.resolve();
+        expect(identityA.use().tenantId).toBe("acme");
+        expect(identityB.use().tenantId).toBe("globex");
+      });
+      expect(identityB.has()).toBe(false);
+    });
 
     await expect(
       Promise.all([

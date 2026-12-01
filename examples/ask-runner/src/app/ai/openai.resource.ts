@@ -9,6 +9,7 @@ export const openAiClient = r
   .init(async (_, { appConfig }): Promise<OpenAI> => {
     return new OpenAI({
       apiKey: appConfig.openAiApiKey,
+      maxRetries: 0,
       baseURL: appConfig.openAiApiUrl ?? undefined,
     });
   })

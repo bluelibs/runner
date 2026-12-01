@@ -67,10 +67,10 @@ function taskRouting(options: {
   ) => Promise<unknown>;
 }
 
-function eventRouting(communicator: {
-  event?: jest.Mock;
-  eventWithResult?: jest.Mock;
-}) {
+function eventRouting(
+  communicator: { event?: jest.Mock; eventWithResult?: jest.Mock },
+  retry?: RpcLaneRetryPolicy,
+) {
   const intercept = jest.fn();
   const lane = { id: "rpc-lanes-network-retry-event" };
   const context = {
@@ -85,7 +85,7 @@ function eventRouting(communicator: {
             communicator,
             auth: undefined,
             asyncContextAllowList: undefined,
-            retry: resolveRpcLaneRetryPolicy({ maxAttempts: 3, delayMs: 0 }),
+            retry: resolveRpcLaneRetryPolicy(retry),
           },
         ],
       ]),
@@ -143,6 +143,33 @@ describe("rpc-lanes network retry", () => {
       jest.useRealTimers();
     }
   });
+
+  it("uses a single task attempt when retries are not configured", async () => {
+    const failure = transportError("TIMEOUT");
+    const task = jest.fn(async () => {
+      throw failure;
+    });
+    const run = taskRouting({ communicator: { task } });
+
+    await expect(run({ a: 1 })).rejects.toBe(failure);
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["event", "eventWithResult"])(
+    "uses a single %s attempt when retries are not configured",
+    async (operation) => {
+      const failure = transportError("NETWORK_ERROR");
+      const emit = jest.fn(async () => {
+        throw failure;
+      });
+      const intercept = eventRouting({ [operation]: emit });
+
+      await expect(intercept(jest.fn(), testEmission({}))).rejects.toBe(
+        failure,
+      );
+      expect(emit).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("retries task calls on retryable failures", async () => {
     const task = jest.fn(async () => {
@@ -251,7 +278,10 @@ describe("rpc-lanes network retry", () => {
       }
       return { updated: true };
     });
-    const intercept = eventRouting({ eventWithResult });
+    const intercept = eventRouting(
+      { eventWithResult },
+      { maxAttempts: 3, delayMs: 0 },
+    );
     const emission = testEmission({ hello: "world" });
 
     await intercept(jest.fn(), emission);
@@ -267,7 +297,7 @@ describe("rpc-lanes network retry", () => {
       }
       return undefined;
     });
-    const intercept = eventRouting({ event });
+    const intercept = eventRouting({ event }, { maxAttempts: 3, delayMs: 0 });
 
     await intercept(jest.fn(), testEmission({ hello: "world" }));
 

@@ -74,7 +74,8 @@ describe("durable: pause aborts only hit attempts started before the pause", () 
 
   it("stamps live pause requests and filters them per attempt", async () => {
     const bus = new MemoryEventBus();
-    const manager = createManager(new MemoryStore(), bus);
+    const store = new MemoryStore();
+    const manager = createManager(store, bus);
     await manager.startLiveCancellationListener();
     const resumedAttempt =
       await manager.cancellation.registerAttemptCancellation({
@@ -86,6 +87,13 @@ describe("durable: pause aborts only hit attempts started before the pause", () 
     );
 
     for (const executionId of ["e-resumed", "e-older"]) {
+      // Resume already committed before the peer reads the authoritative state.
+      await store.saveExecution(
+        createExecution({
+          id: executionId,
+          status: ExecutionStatus.Running,
+        }),
+      );
       await publishPauseRequested(bus, {
         executionId,
         reason: EXECUTION_PAUSED_ABORT_REASON,
@@ -100,14 +108,15 @@ describe("durable: pause aborts only hit attempts started before the pause", () 
     await manager.stopLiveCancellationListener();
   });
 
-  it("treats unstamped pause requests as legacy and ignores malformed stamps", async () => {
+  it("consults the store on legacy notices and ignores malformed stamps", async () => {
     const bus = new MemoryEventBus();
-    const manager = createManager(new MemoryStore(), bus);
+    const store = new MemoryStore();
+    const manager = createManager(store, bus);
     await manager.startLiveCancellationListener();
     const attempt = await manager.cancellation.registerAttemptCancellation({
       executionId: "e-legacy",
-      pausedAt,
     });
+    await store.saveExecution(createExecution({ id: "e-legacy" }));
 
     await publishPauseRequested(bus, {
       executionId: "e-legacy",
