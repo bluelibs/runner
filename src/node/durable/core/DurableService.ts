@@ -702,6 +702,13 @@ export async function initDurableService(
       await config.eventBus.init();
       eventBusInitialized = true;
     }
+    if (config.schedules !== undefined) {
+      await service.reconcileSchedules({
+        ...config.scheduleReconciliation,
+        owner: config.scheduleReconciliation?.owner ?? "default",
+        schedules: config.schedules,
+      });
+    }
     await service.startLiveCancellationListener();
     service.startHistoryCollection();
     if (config.recovery?.onStartup === true) {

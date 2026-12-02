@@ -1251,13 +1251,14 @@ await durable.removeSchedule("daily-report");
 
 ### Deployment-Owned Schedules
 
-Use `durable.reconcileSchedules()` in a deploy job when recurring schedules should follow a list in source control. Use a stable `owner` for successive releases and supply the complete desired list for that owner. This example assumes `durable` uses the deployment's store namespace and `reportWorkflow` has the durable key `billing.report` at version `1`.
+Declare recurring schedules in the workflow resource's `schedules` list to reconcile them at startup. Register `resources.durable`, `durableRegistration`, and `reportWorkflow` in the same Runner app.
 
 ```ts
-import type { ReconcileSchedulesOptions } from "@bluelibs/runner/node";
+import { resources } from "@bluelibs/runner/node";
 
-const manifest = {
-  owner: "billing",
+const durable = resources.redisWorkflow.fork("billing-durable");
+const durableRegistration = durable.with({
+  redis: { url: process.env.REDIS_URL! },
   schedules: [
     {
       id: "daily-billing-report",
@@ -1267,18 +1268,18 @@ const manifest = {
       timezone: "UTC",
     },
   ],
-  availableWorkflows: [{ workflowKey: "billing.report", workflowVersion: 1 }],
-} satisfies ReconcileSchedulesOptions;
-
-const preview = await durable.reconcileSchedules(manifest);
-await durable.reconcileSchedules({ ...manifest, mode: "apply" });
+});
 ```
 
-Preview returns `upsertScheduleIds`, `removeScheduleIds`, and `missingWorkflows` without writing. In apply mode, removing an entry from the list retires its persisted schedule. An empty list retires all schedules for that owner. To change the workflow key or pinned version for future runs, update the task in the manifest. Already admitted executions keep their original workflow and version, and timer workers discard obsolete deliveries. Schedules created through `schedule()` or `ensureSchedule()` stay independently managed. To move one into a deploy manifest, retire it explicitly and create it through reconciliation.
+Removing an entry stops future occurrences. Already admitted executions keep their original workflow and version, with history governed by the workflow's retention settings. Use `schedules: []` to retire the last schedule. Processes with no `schedules` list leave persisted schedules alone. Set `scheduleReconciliation: { prune: false }` to create or update declared entries and keep omitted schedules. Schedules created through `schedule()` or `ensureSchedule()` stay independently managed. To move one into a deploy list, retire it explicitly and declare it in `schedules`.
 
-List every workflow implementation the planned fleet can run in the namespace, including implementations that run on other workers and those used by independently managed schedules. Use the persisted workflow key and omit `workflowVersion` for an unversioned implementation. Apply fails before writing if a desired or surviving active schedule has no exact match. A schedule being removed or a surviving paused schedule does not block the deploy. This check covers recurring schedules. Existing workflow executions may still need older implementations after their schedules are retired.
+Each list is complete for its owner. The owner defaults to `"default"` within the store namespace. Set `scheduleReconciliation: { owner: "billing" }` when different deployments manage separate lists in the same namespace. Keep the owner name stable across upgrades. Updating the declared task can change the workflow key or pinned version for future runs.
 
-Upgrade all timer workers before the first apply. Run the apply step from one deploy job. If a backend error interrupts the job, retry the same manifest to finish applying it. A custom store needs `acquireLock()` and `releaseLock()` to apply a manifest.
+For a separate deployment job, call `durable.reconcileSchedules({ owner, schedules })` on the runtime. It applies the list by default. Pass `mode: "preview"` to inspect `upsertScheduleIds`, `removeScheduleIds`, and `missingWorkflows` without writing. The `prune` option is also available on this call.
+
+Supply `availableWorkflows` in the deploy call or in `scheduleReconciliation` to check the entire planned fleet. Include the exact persisted keys and versions available across workers in the namespace, including those used by independently managed schedules. Omit `workflowVersion` for an unversioned implementation. Apply fails before writing if a desired or surviving active schedule has no exact match. Existing workflow executions may still need older implementations after their schedules are retired.
+
+Upgrade all timer workers before applying declared schedules. During rolling deploys, reconcile from one deploy job if different revisions can start against the same namespace. If a backend error interrupts the job, retry the same list. A custom store needs `acquireLock()` and `releaseLock()` to reconcile schedules.
 
 ### Cron Format
 

@@ -8,15 +8,23 @@ export interface ScheduledWorkflowIdentity {
   workflowVersion?: number;
 }
 
+/** Controls how a resource reconciles its declared recurring schedules at startup. */
+export interface ScheduleReconciliationConfig {
+  /** Stable owner within the store namespace. Defaults to `"default"` for startup reconciliation. */
+  owner?: string;
+  /** Whether omitted schedules owned by this deployment are retired. Defaults to true. */
+  prune?: boolean;
+  /** Complete workflow inventory of the planned fleet. When supplied, validates every surviving active recurring schedule in the namespace. */
+  availableWorkflows?: readonly ScheduledWorkflowIdentity[];
+}
+
 /** The desired recurring schedules for one deployment owner in a durable store namespace. */
-export interface ReconcileSchedulesOptions {
+export interface ReconcileSchedulesOptions extends ScheduleReconciliationConfig {
   /** Stable owner name shared by successive releases of this schedule list. */
   owner: string;
-  /** Complete desired list for this owner, with each input validated against its task. An empty list retires all of its schedules in apply mode. */
+  /** Complete desired list. An empty list retires the owner's schedules when pruning is enabled. */
   schedules: readonly ScheduleConfig<any>[];
-  /** All workflow implementations available to the planned fleet sharing the store namespace. */
-  availableWorkflows: readonly ScheduledWorkflowIdentity[];
-  /** Preview by default. Apply rejects plans with missing workflows before writing. */
+  /** Applies by default. Use `"preview"` for a read-only plan. */
   mode?: "preview" | "apply";
 }
 

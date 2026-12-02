@@ -41,7 +41,9 @@ describe("deployment schedule reconciliation", () => {
       schedules: [],
       availableWorkflows: [{ workflowKey: "legacy" }],
     });
-    expect(await newDeploy.reconcileSchedules(options)).toEqual({
+    expect(
+      await newDeploy.reconcileSchedules({ ...options, mode: "preview" }),
+    ).toEqual({
       upsertScheduleIds: [],
       removeScheduleIds: ["daily"],
       missingWorkflows: [],
@@ -49,7 +51,7 @@ describe("deployment schedule reconciliation", () => {
     expect(await newDeploy.getSchedule("daily")).toMatchObject({
       owner: "reporting",
     });
-    await newDeploy.reconcileSchedules({ ...options, mode: "apply" });
+    await newDeploy.reconcileSchedules(options);
     expect(await newDeploy.getSchedule("daily")).toBeNull();
     expect(
       (await newDeploy.listSchedules()).map(({ id }) => id).sort(),
@@ -85,13 +87,14 @@ describe("deployment schedule reconciliation", () => {
       ],
     });
     expect(
-      (await durable.reconcileSchedules(options)).missingWorkflows,
+      (await durable.reconcileSchedules({ ...options, mode: "preview" }))
+        .missingWorkflows,
     ).toEqual([
       { scheduleId: "external", workflowKey: "reports", workflowVersion: 1 },
     ]);
-    await expect(
-      durable.reconcileSchedules({ ...options, mode: "apply" }),
-    ).rejects.toThrow(/external.*reports.*version 1/);
+    await expect(durable.reconcileSchedules(options)).rejects.toThrow(
+      /external.*reports.*version 1/,
+    );
     expect(await durable.getSchedule("daily")).not.toBeNull();
     expect(await durable.getSchedule("replacement")).toBeNull();
 
@@ -99,7 +102,8 @@ describe("deployment schedule reconciliation", () => {
     await service.resumeSchedule("paused");
     const withoutLegacy = { ...options, availableWorkflows: [] };
     expect(
-      (await durable.reconcileSchedules(withoutLegacy)).missingWorkflows,
+      (await durable.reconcileSchedules({ ...withoutLegacy, mode: "preview" }))
+        .missingWorkflows,
     ).toEqual([
       { scheduleId: "paused", workflowKey: "legacy" },
       { scheduleId: "replacement", workflowKey: "legacy" },
@@ -159,9 +163,9 @@ describe("deployment schedule reconciliation", () => {
   it("supports read-only preview on legacy stores without locking and reports unsupported adapters", async () => {
     const { store, service, durable } = setup();
     Object.defineProperty(store, "acquireLock", { value: undefined });
-    await expect(durable.reconcileSchedules(manifest())).resolves.toMatchObject(
-      { upsertScheduleIds: ["daily"] },
-    );
+    await expect(
+      durable.reconcileSchedules(manifest({ mode: "preview" })),
+    ).resolves.toMatchObject({ upsertScheduleIds: ["daily"] });
     await expect(
       durable.reconcileSchedules(manifest({ mode: "apply" })),
     ).rejects.toThrow(/requires.*locking/);

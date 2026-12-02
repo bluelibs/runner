@@ -18,8 +18,12 @@ export async function reconcileSchedules(
 ): Promise<ReconcileSchedulesResult> {
   check(options.owner, Match.NonEmptyString);
   check(options.mode, Match.Optional(Match.OneOf("preview", "apply")));
+  check(options.prune, Match.Optional(Boolean));
   const desired = prepareDesiredSchedules(manager, options);
-  const available = new Set(options.availableWorkflows.map(workflowIdentity));
+  const available =
+    options.availableWorkflows &&
+    new Set(options.availableWorkflows.map(workflowIdentity));
+  const apply = options.mode !== "preview";
 
   const planAndApply = async (): Promise<ReconcileSchedulesResult> => {
     const stored = await store.listSchedules();
@@ -29,7 +33,9 @@ export async function reconcileSchedules(
     const removeScheduleIds = stored
       .filter(
         (schedule) =>
-          schedule.owner === options.owner && !desired.has(schedule.id),
+          options.prune !== false &&
+          schedule.owner === options.owner &&
+          !desired.has(schedule.id),
       )
       .map((schedule) => schedule.id)
       .sort();
@@ -48,7 +54,10 @@ export async function reconcileSchedules(
     }
 
     const missingWorkflows = kept
-      .filter((schedule) => !available.has(workflowIdentity(schedule)))
+      .filter(
+        (schedule) =>
+          available !== undefined && !available.has(workflowIdentity(schedule)),
+      )
       .map(({ id, workflowKey, workflowVersion }) => ({
         scheduleId: id,
         workflowKey,
@@ -61,7 +70,7 @@ export async function reconcileSchedules(
       missingWorkflows,
     };
 
-    if (options.mode === "apply") {
+    if (apply) {
       if (missingWorkflows.length > 0) {
         const affected = missingWorkflows.map(
           ({ scheduleId, workflowKey, workflowVersion }) =>
@@ -83,7 +92,7 @@ export async function reconcileSchedules(
     return result;
   };
 
-  if (options.mode !== "apply") return planAndApply();
+  if (!apply) return planAndApply();
 
   if (!store.acquireLock || !store.releaseLock) {
     return durableScheduleConfigError.throw({

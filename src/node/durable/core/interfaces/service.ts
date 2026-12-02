@@ -18,6 +18,7 @@ import type { DurableTimerConfig } from "./timers";
 import type {
   ReconcileSchedulesOptions,
   ReconcileSchedulesResult,
+  ScheduleReconciliationConfig,
 } from "./scheduleReconciliation";
 
 export type { DurableTimerConfig } from "./timers";
@@ -25,6 +26,7 @@ export type {
   ReconcileSchedulesOptions,
   ReconcileSchedulesResult,
   ScheduleMissingWorkflow,
+  ScheduleReconciliationConfig,
   ScheduledWorkflowIdentity,
 } from "./scheduleReconciliation";
 
@@ -246,7 +248,10 @@ export interface DurableServiceConfig {
      */
     maxContinuationDepth?: number;
   };
-  schedules?: ScheduleConfig[];
+  /** Desired recurring schedules reconciled at startup. Use an empty list to retire the owner's last schedules. */
+  schedules?: readonly ScheduleConfig<any>[];
+  /** Ownership, pruning, and fleet validation for the startup schedule list. */
+  scheduleReconciliation?: ScheduleReconciliationConfig;
   tasks?: Array<ITask<any, Promise<any>, any, any, any, any>>;
 }
 

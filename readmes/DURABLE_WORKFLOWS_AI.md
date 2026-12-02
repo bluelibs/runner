@@ -353,13 +353,14 @@ Use `CronParser.isValid(expression, timezone)` and
 `CronParser.getNextRun(expression, from, timezone)` to validate and preview
 operator input before creating or updating a schedule.
 
-Use `durableRuntime.reconcileSchedules({ owner, schedules, availableWorkflows })`
-to preview a deploy manifest. Supply the complete desired cron/interval list
-for that owner and the planned fleet's exact workflow keys and pinned versions
-for the store namespace. `mode: "apply"` retires omitted schedules for that
-owner and fails before writing if a surviving active schedule has a missing
-workflow. See [Deployment-Owned Schedules](DURABLE_WORKFLOWS.md#deployment-owned-schedules)
-for the rollout and migration steps.
+Resource `schedules` lists reconcile at startup. Removal stops future runs and
+preserves past executions. Keep `schedules: []` to retire the last declaration,
+or set `scheduleReconciliation: { prune: false }` to keep omitted schedules.
+For a deploy job, `durableRuntime.reconcileSchedules({ owner, schedules })`
+applies by default. Use `mode: "preview"` to see the plan. Supply
+`availableWorkflows` to validate all surviving active schedules against the
+planned fleet's exact workflow keys and versions.
+[Deployment-Owned Schedules](DURABLE_WORKFLOWS.md#deployment-owned-schedules)
 
 ### Durable Workflows Studio
 
@@ -593,25 +594,16 @@ For non-overlapping: use `d.sleep()` at end of workflow.
 
 ### Bootstrap Pattern
 
-Call `ensureSchedule` at app startup — safe to call repeatedly:
+Declare code-owned schedules on the resource. Reconciliation applies them when the runtime boots.
 
 ```ts
-const bootstrap = r
-  .resource("bootstrap")
-  .dependencies({ durable })
-  .init(async (_, { durable }) => {
-    await durable.ensureSchedule(
-      dailyCleanup,
-      {},
-      { id: "daily-cleanup", cron: "0 3 * * *", timezone: "UTC" },
-    );
-    await durable.ensureSchedule(
-      healthCheck,
-      { endpoints: ["api", "db"] },
-      { id: "health-check", interval: 30_000 },
-    );
-  })
-  .build();
+const durableRegistration = durable.with({
+  redis: { url: process.env.REDIS_URL! },
+  schedules: [
+    { id: "daily-cleanup", task: dailyCleanup, input: {}, cron: "0 3 * * *", timezone: "UTC" },
+    { id: "health-check", task: healthCheck, input: { endpoints: ["api", "db"] }, interval: 30_000 },
+  ],
+});
 ```
 
 ## Production Setup
