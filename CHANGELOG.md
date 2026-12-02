@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 6.12.0
+
+If you are upgrading from 6.10, follow the [6.11.0 upgrade notes](#upgrade-from-610) for RPC, durable signal delivery, and worker rollout.
+
 - Add opt-in `durable.reconcileSchedules()` for deployment-owned recurring schedules. Preview scoped removals and fail apply when a surviving active schedule targets a workflow key or pinned version absent from the planned fleet. Upgrade timer workers before applying managed schedules.
 
 ## 6.11.0
