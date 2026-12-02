@@ -19,6 +19,8 @@ import type {
   ExecutionDispatchOptions,
   ExecutionDispatchResult,
   IDurableService,
+  ReconcileSchedulesOptions,
+  ReconcileSchedulesResult,
   RecoverReportType,
   RestartExecutionOptions,
   ScheduleOptions,
@@ -35,6 +37,7 @@ import { ClusterRecovery } from "./managers/ClusterRecovery";
 import { resolveTimerConfig } from "./timerConfig";
 import { readExistingExecutionState } from "./durable-context/state";
 import { withExecutorInputValidation } from "./taskExecutorInput";
+import { reconcileSchedules } from "./managers/reconcileSchedules";
 
 import {
   TaskRegistry,
@@ -425,6 +428,16 @@ export class DurableService implements IDurableService {
   ): Promise<string> {
     this.assertCanStartBackgroundProcessing("DurableService.ensureSchedule()");
     return this.scheduleManager.ensureSchedule(task, input, options);
+  }
+
+  /** Previews or applies a deployment's complete list of managed recurring schedules. */
+  async reconcileSchedules(
+    options: ReconcileSchedulesOptions,
+  ): Promise<ReconcileSchedulesResult> {
+    this.assertCanStartBackgroundProcessing(
+      "DurableService.reconcileSchedules()",
+    );
+    return reconcileSchedules(this.config.store, this.scheduleManager, options);
   }
 
   async recover(): Promise<RecoverReportType> {

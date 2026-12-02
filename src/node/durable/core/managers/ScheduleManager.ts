@@ -2,6 +2,7 @@ import type { IDurableStore } from "../interfaces/store";
 import { getDurableWorkflowVersion } from "../../tags/durableWorkflow.tag";
 import type {
   EnsureScheduleOptions,
+  ScheduleConfig,
   ScheduleOptions,
   UpdateScheduleOptions,
 } from "../interfaces/service";
@@ -11,10 +12,19 @@ import {
   TimerStatus,
   TimerType,
   type Schedule,
+  type Timer,
 } from "../types";
-import { CronParser } from "../CronParser";
-import { createExecutionId, sleepMs } from "../utils";
-import { withStoreLock } from "../locking";
+import { createExecutionId } from "../utils";
+import { withScheduleLock } from "./scheduleLock";
+import {
+  assertScheduleOwner,
+  createManagedTimerId,
+  matchesScheduleOccurrence,
+  updateSchedule,
+  reschedule,
+  computeNextRun,
+  saveScheduleWithTimer,
+} from "./scheduleRecord";
 import type { TaskRegistry } from "./TaskRegistry";
 import type { ITask } from "../../../../types/task";
 import { ValidationHelper } from "../../../../models/middleware/ValidationHelper";
@@ -24,6 +34,27 @@ import {
 } from "../../../../errors";
 
 type ScheduleTarget = Pick<Schedule, "workflowKey" | "workflowVersion">;
+type ScheduleTask = ITask<any, Promise<any>, any, any, any, any>;
+
+export interface PreparedManagedSchedule {
+  task: ScheduleTask;
+  schedule: Schedule;
+}
+
+function assertScheduleTarget(
+  existing: Schedule | null,
+  target: ScheduleTarget,
+) {
+  if (
+    existing &&
+    (existing.workflowKey !== target.workflowKey ||
+      existing.workflowVersion !== target.workflowVersion)
+  ) {
+    durableScheduleConfigError.throw({
+      message: `Schedule '${existing.id}' already exists for workflow '${existing.workflowKey}', cannot rebind to '${target.workflowKey}'`,
+    });
+  }
+}
 
 /**
  * Creates and maintains durable schedules.
@@ -57,39 +88,16 @@ export class ScheduleManager {
 
     const scheduleId = options.id;
 
-    return await withStoreLock({
-      store: this.store,
-      resource: `schedule:${scheduleId}`,
-      ttlMs: 10_000,
-      maxAttempts: 20,
-      retryDelayMs: 5,
-      sleep: sleepMs,
-      onLockUnavailable: () =>
-        durableScheduleConfigError.throw({
-          message: `Failed to acquire schedule lock for '${scheduleId}'`,
-        }),
-      fn: async () => {
-        const existing = await this.store.getSchedule(scheduleId);
-        const target = this.getScheduleTarget(task);
-        if (
-          existing &&
-          (existing.workflowKey !== target.workflowKey ||
-            existing.workflowVersion !== target.workflowVersion)
-        ) {
-          durableScheduleConfigError.throw({
-            message: `Schedule '${scheduleId}' already exists for workflow '${existing.workflowKey}', cannot rebind to '${target.workflowKey}'`,
-          });
-        }
-
-        await this.saveRecurringSchedule(
-          scheduleId,
-          target,
-          input,
-          options,
-          existing,
-        );
-        return scheduleId;
-      },
+    return this.withLock(scheduleId, async () => {
+      const existing = await this.store.getSchedule(scheduleId);
+      const target = this.getScheduleTarget(task);
+      assertScheduleOwner(existing);
+      assertScheduleTarget(existing, target);
+      await reschedule(
+        this.store,
+        this.makeSchedule(scheduleId, target, input, options, existing),
+      );
+      return scheduleId;
     });
   }
 
@@ -108,7 +116,13 @@ export class ScheduleManager {
     const target = this.getScheduleTarget(task);
 
     if (options.cron || options.interval !== undefined) {
-      await this.saveRecurringSchedule(id, target, input, options);
+      await this.withLock(id, async () => {
+        assertScheduleOwner(await this.store.getSchedule(id));
+        await reschedule(
+          this.store,
+          this.makeSchedule(id, target, input, options),
+        );
+      });
       return id;
     }
 
@@ -139,15 +153,15 @@ export class ScheduleManager {
     };
   }
 
-  private async saveRecurringSchedule(
+  private makeSchedule(
     id: string,
     target: ScheduleTarget,
     input: unknown,
     options: EnsureScheduleOptions,
     existing?: Schedule | null,
-  ): Promise<void> {
+  ): Schedule {
     const updatedAt = new Date(this.store.getWorkflowTime?.() ?? Date.now());
-    await this.reschedule({
+    return {
       ...existing,
       ...target,
       id,
@@ -158,35 +172,144 @@ export class ScheduleManager {
       status: ScheduleStatus.Active,
       createdAt: existing?.createdAt ?? updatedAt,
       updatedAt,
+    };
+  }
+
+  prepareManagedSchedule(
+    config: ScheduleConfig<any>,
+    owner: string,
+  ): PreparedManagedSchedule {
+    const task = this.resolveTaskReference(config.task, "reconcileSchedules");
+    ValidationHelper.validateInput(
+      config.input,
+      task.inputSchema,
+      task.id,
+      "Task",
+    );
+    const schedule = {
+      ...this.makeSchedule(
+        config.id,
+        this.getScheduleTarget(task),
+        config.input,
+        config,
+      ),
+      owner,
+    };
+    computeNextRun(this.store, schedule);
+    return { task, schedule };
+  }
+
+  async ensureManagedSchedule({
+    task,
+    schedule,
+  }: PreparedManagedSchedule): Promise<void> {
+    await this.withLock(schedule.id, async () => {
+      const existing = await this.store.getSchedule(schedule.id);
+      assertScheduleOwner(existing, schedule.owner);
+      this.taskRegistry.register(task);
+
+      const desired: Schedule = {
+        ...schedule,
+        createdAt: existing?.createdAt ?? schedule.createdAt,
+        lastRun: existing?.lastRun,
+      };
+
+      if (
+        existing?.timerId &&
+        existing.nextRun &&
+        existing.status === ScheduleStatus.Active &&
+        existing.workflowKey === desired.workflowKey &&
+        existing.workflowVersion === desired.workflowVersion &&
+        existing.type === schedule.type &&
+        existing.pattern === schedule.pattern &&
+        existing.timezone === schedule.timezone
+      ) {
+        await saveScheduleWithTimer(this.store, {
+          ...desired,
+          nextRun: existing.nextRun,
+          timerId: existing.timerId,
+        });
+        return;
+      }
+
+      await reschedule(this.store, {
+        ...desired,
+        timerId: createManagedTimerId(),
+      });
     });
   }
 
-  async reschedule(
-    schedule: Schedule,
-    options?: { lastRunAt?: Date; nextRunAnchorMs?: number },
-  ): Promise<void> {
-    const nextRun = this.computeNextRun(schedule, options?.nextRunAnchorMs);
-    await this.saveScheduleWithTimer({
-      ...schedule,
-      lastRun: options?.lastRunAt ?? schedule.lastRun,
-      nextRun,
-      updatedAt: new Date(this.store.getWorkflowTime?.() ?? Date.now()),
+  async removeManagedSchedule(id: string, owner: string): Promise<void> {
+    await this.withLock(id, async () => {
+      const existing = await this.store.getSchedule(id);
+      assertScheduleOwner(existing, owner);
+      await this.store.deleteSchedule(id);
     });
+  }
+
+  async rearmAfterTimer(
+    timer: Timer,
+    scheduleId: string,
+    assertClaim: () => void,
+  ): Promise<boolean> {
+    const rearmed = await this.withCurrentOccurrence(
+      timer,
+      scheduleId,
+      assertClaim,
+      async (current) => {
+        await reschedule(this.store, current, {
+          lastRunAt: new Date(this.store.getWorkflowTime?.() ?? Date.now()),
+        });
+        return true;
+      },
+      "rearm",
+    );
+    return rearmed === true;
+  }
+
+  async withCurrentOccurrence<T>(
+    timer: Timer,
+    scheduleId: string,
+    assertClaim: () => void,
+    action: (schedule: Schedule) => Promise<T>,
+    phase: "admit" | "rearm" = "admit",
+  ): Promise<T | undefined> {
+    return this.withLock(scheduleId, async () => {
+      const current = await this.store.getSchedule(scheduleId);
+      assertClaim();
+      if (
+        current?.status === ScheduleStatus.Active &&
+        matchesScheduleOccurrence(current, timer, phase)
+      ) {
+        return action(current);
+      }
+    });
+  }
+
+  private withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    return withScheduleLock(this.store, `schedule:${id}`, fn);
   }
 
   async pause(id: string): Promise<void> {
-    await this.store.updateSchedule(id, { status: ScheduleStatus.Paused });
+    await this.withLock(id, () =>
+      this.store.updateSchedule(id, { status: ScheduleStatus.Paused }),
+    );
   }
 
   async resume(id: string): Promise<void> {
-    const schedule = await this.store.getSchedule(id);
-    if (!schedule) return;
-    if (schedule.status === ScheduleStatus.Active) return;
+    await this.withLock(id, async () => {
+      const schedule = await this.store.getSchedule(id);
+      if (!schedule) return;
+      if (schedule.status === ScheduleStatus.Active) return;
 
-    await this.reschedule({
-      ...schedule,
-      status: ScheduleStatus.Active,
-      updatedAt: new Date(this.store.getWorkflowTime?.() ?? Date.now()),
+      await reschedule(this.store, {
+        ...schedule,
+        ...(schedule.owner === undefined
+          ? {}
+          : { timerId: createManagedTimerId() }),
+        status: ScheduleStatus.Active,
+        updatedAt: new Date(this.store.getWorkflowTime?.() ?? Date.now()),
+      });
     });
   }
 
@@ -199,186 +322,11 @@ export class ScheduleManager {
   }
 
   async update(id: string, updates: UpdateScheduleOptions): Promise<void> {
-    const existing = await this.store.getSchedule(id);
-    if (!existing) return;
-    const hasInputUpdate = Object.prototype.hasOwnProperty.call(
-      updates,
-      "input",
-    );
-    const hasTimezoneUpdate = Object.prototype.hasOwnProperty.call(
-      updates,
-      "timezone",
-    );
-    this.assertValidScheduleUpdate(updates, hasTimezoneUpdate);
-
-    const { type, pattern, timezone } = this.resolveUpdatedCadence(
-      existing,
-      updates,
-    );
-    const input = hasInputUpdate ? updates.input : existing.input;
-    const updatedAt = new Date(this.store.getWorkflowTime?.() ?? Date.now());
-    const cadenceChanged =
-      type !== existing.type ||
-      pattern !== existing.pattern ||
-      timezone !== existing.timezone;
-    const updatedSchedule: Schedule = {
-      ...existing,
-      type,
-      pattern,
-      timezone,
-      input,
-      updatedAt,
-    };
-
-    // Fail fast before persisting an invalid cadence update.
-    const updatedIntervalAnchorMs =
-      cadenceChanged && type === ScheduleType.Interval
-        ? (existing.lastRun?.getTime() ?? updatedAt.getTime())
-        : undefined;
-
-    if (cadenceChanged) {
-      this.computeNextRun(updatedSchedule, updatedIntervalAnchorMs);
-    }
-
-    if (existing.status !== ScheduleStatus.Active) {
-      await this.store.updateSchedule(id, {
-        type,
-        pattern,
-        timezone,
-        input,
-        updatedAt,
-      });
-      return;
-    }
-
-    if (cadenceChanged) {
-      await this.reschedule(updatedSchedule, {
-        nextRunAnchorMs: updatedIntervalAnchorMs,
-      });
-      return;
-    }
-
-    if (existing.nextRun) {
-      await this.saveScheduleWithTimer({
-        ...updatedSchedule,
-        nextRun: existing.nextRun,
-      });
-      return;
-    }
-
-    await this.store.updateSchedule(id, {
-      type,
-      pattern,
-      timezone,
-      input,
-      updatedAt,
-    });
-  }
-
-  private computeNextRun(schedule: Schedule, anchorMs?: number): Date {
-    if (schedule.type === ScheduleType.Cron) {
-      return CronParser.getNextRun(
-        schedule.pattern,
-        new Date(this.store.getWorkflowTime?.() ?? Date.now()),
-        schedule.timezone,
-      );
-    }
-
-    const intervalMs = Number(schedule.pattern);
-    if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
-      durableScheduleConfigError.throw({
-        message: `Schedule '${schedule.id}' has invalid interval '${schedule.pattern}'`,
-      });
-    }
-
-    const nowMs = this.store.getWorkflowTime?.() ?? Date.now();
-    const resolvedAnchorMs =
-      anchorMs ??
-      schedule.nextRun?.getTime() ??
-      schedule.lastRun?.getTime() ??
-      schedule.createdAt.getTime();
-    const firstCandidateMs = resolvedAnchorMs + intervalMs;
-    if (firstCandidateMs > nowMs) {
-      return new Date(firstCandidateMs);
-    }
-
-    const intervalsBehind =
-      Math.floor((nowMs - resolvedAnchorMs) / intervalMs) + 1;
-    return new Date(resolvedAnchorMs + intervalsBehind * intervalMs);
-  }
-
-  private async saveScheduleWithTimer(schedule: Schedule): Promise<void> {
-    const nextRun = schedule.nextRun;
-    if (!nextRun) {
-      return durableExecutionInvariantError.throw({
-        message: `Schedule '${schedule.id}' must have nextRun before arming its timer.`,
-      });
-    }
-
-    await this.store.saveScheduleWithTimer(schedule, {
-      id: `sched:${schedule.id}`,
-      scheduleId: schedule.id,
-      workflowKey: schedule.workflowKey,
-      ...(schedule.workflowVersion === undefined
-        ? {}
-        : { workflowVersion: schedule.workflowVersion }),
-      input: schedule.input,
-      type: TimerType.Scheduled,
-      fireAt: nextRun,
-      status: TimerStatus.Pending,
-    });
+    await this.withLock(id, () => updateSchedule(this.store, id, updates));
   }
 
   async remove(id: string): Promise<void> {
-    await this.store.deleteSchedule(id);
-  }
-
-  private resolveUpdatedCadence(
-    existing: Schedule,
-    updates: UpdateScheduleOptions,
-  ): Pick<Schedule, "type" | "pattern" | "timezone"> {
-    if (updates.cron !== undefined) {
-      return {
-        type: ScheduleType.Cron,
-        pattern: updates.cron,
-        timezone: updates.timezone,
-      };
-    }
-
-    if (updates.interval !== undefined) {
-      return {
-        type: ScheduleType.Interval,
-        pattern: String(updates.interval),
-        timezone: undefined,
-      };
-    }
-
-    return {
-      type: existing.type,
-      pattern: existing.pattern,
-      timezone:
-        existing.type === ScheduleType.Cron ? existing.timezone : undefined,
-    };
-  }
-
-  private assertValidScheduleUpdate(
-    updates: UpdateScheduleOptions,
-    hasTimezoneUpdate: boolean,
-  ): void {
-    if (updates.cron !== undefined && updates.interval !== undefined) {
-      durableScheduleConfigError.throw({
-        message: "updateSchedule() accepts cron or interval, not both",
-      });
-    }
-
-    if (!hasTimezoneUpdate) return;
-
-    if (updates.cron === undefined) {
-      durableScheduleConfigError.throw({
-        message:
-          "updateSchedule() cannot set timezone without cron. Timezone is only supported for cron schedules.",
-      });
-    }
+    await this.withLock(id, () => this.store.deleteSchedule(id));
   }
 
   private resolveTaskReference(

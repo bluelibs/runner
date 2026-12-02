@@ -15,8 +15,18 @@ import type { ExecutionStatus, Schedule } from "../types";
 import type { DurableAuditEmitter } from "../audit";
 import type { Logger } from "../../../../models/Logger";
 import type { DurableTimerConfig } from "./timers";
+import type {
+  ReconcileSchedulesOptions,
+  ReconcileSchedulesResult,
+} from "./scheduleReconciliation";
 
 export type { DurableTimerConfig } from "./timers";
+export type {
+  ReconcileSchedulesOptions,
+  ReconcileSchedulesResult,
+  ScheduleMissingWorkflow,
+  ScheduledWorkflowIdentity,
+} from "./scheduleReconciliation";
 
 /** Custom executors receive inputs parsed by the task's declared input schema. */
 export interface ITaskExecutor {
@@ -482,6 +492,11 @@ export interface IDurableService {
     input: unknown,
     options: EnsureScheduleOptions & { id: string },
   ): Promise<string>;
+
+  /** Previews or applies a deployment's complete list of managed recurring schedules. */
+  reconcileSchedules?(
+    options: ReconcileSchedulesOptions,
+  ): Promise<ReconcileSchedulesResult>;
 
   /**
    * Recover incomplete executions and report which ones were resumed, skipped,

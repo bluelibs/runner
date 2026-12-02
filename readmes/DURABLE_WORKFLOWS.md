@@ -1246,8 +1246,39 @@ await durable.updateSchedule("daily-report", {
   cron: "0 10 * * *",
   timezone: "UTC",
 });
-await durable.removeSchedule("daily-report"); // Delete schedule + timer
+await durable.removeSchedule("daily-report");
 ```
+
+### Deployment-Owned Schedules
+
+Use `durable.reconcileSchedules()` in a deploy job when recurring schedules should follow a list in source control. Use a stable `owner` for successive releases and supply the complete desired list for that owner. This example assumes `durable` uses the deployment's store namespace and `reportWorkflow` has the durable key `billing.report` at version `1`.
+
+```ts
+import type { ReconcileSchedulesOptions } from "@bluelibs/runner/node";
+
+const manifest = {
+  owner: "billing",
+  schedules: [
+    {
+      id: "daily-billing-report",
+      task: reportWorkflow,
+      input: undefined,
+      cron: "0 9 * * *",
+      timezone: "UTC",
+    },
+  ],
+  availableWorkflows: [{ workflowKey: "billing.report", workflowVersion: 1 }],
+} satisfies ReconcileSchedulesOptions;
+
+const preview = await durable.reconcileSchedules(manifest);
+await durable.reconcileSchedules({ ...manifest, mode: "apply" });
+```
+
+Preview returns `upsertScheduleIds`, `removeScheduleIds`, and `missingWorkflows` without writing. In apply mode, removing an entry from the list retires its persisted schedule. An empty list retires all schedules for that owner. To change the workflow key or pinned version for future runs, update the task in the manifest. Already admitted executions keep their original workflow and version, and timer workers discard obsolete deliveries. Schedules created through `schedule()` or `ensureSchedule()` stay independently managed. To move one into a deploy manifest, retire it explicitly and create it through reconciliation.
+
+List every workflow implementation the planned fleet can run in the namespace, including implementations that run on other workers and those used by independently managed schedules. Use the persisted workflow key and omit `workflowVersion` for an unversioned implementation. Apply fails before writing if a desired or surviving active schedule has no exact match. A schedule being removed or a surviving paused schedule does not block the deploy. This check covers recurring schedules. Existing workflow executions may still need older implementations after their schedules are retired.
+
+Upgrade all timer workers before the first apply. Run the apply step from one deploy job. If a backend error interrupts the job, retry the same manifest to finish applying it. A custom store needs `acquireLock()` and `releaseLock()` to apply a manifest.
 
 ### Cron Format
 
@@ -1348,9 +1379,10 @@ can submit or read deliveries.
 
 ### Redis Streams Queue
 
-Both `redisWorkflow` and `postgresWorkflow` support Redis Streams for work
-dispatch. Redis Streams delivery requires Redis 6.2 or later. Existing queue
-configurations continue to select RabbitMQ by default.
+Queue dispatch is optional for both `redisWorkflow` and `postgresWorkflow`.
+Omit `queue` or set `queue.enabled: false` to execute workflow attempts locally.
+A queue configured with `url` and no `transport` uses RabbitMQ. Set
+`queue.transport: "redis-streams"` to use Redis Streams on Redis 6.2 or later.
 
 ```ts
 const durable = resources.redisWorkflow.fork("app-durable");

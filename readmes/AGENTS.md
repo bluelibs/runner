@@ -17,6 +17,7 @@ This directory owns focused authored guides beyond the core learning chapters. R
 - PostgreSQL workflow guidance documents native result and command wake-ups, listener connection requirements, and the wait polling interval separately from timer polling.
 - Workflow queue guidance documents RabbitMQ and Redis Streams selection independently of the workflow store and notification bus.
 - Workflow guides prefer `timers` (`pollIntervalMs`) and document the deprecated `polling` alias, field-wise fallback, and independent queue/timer/recovery responsibilities.
+- Deployment-owned schedule guidance covers scoped removal, preview, exact fleet workflow versions, and timer-worker rollout order.
 - `DURABLE_EVENTS.md` and `DURABLE_RETENTION.md`: implemented Node event bridge, optional stable event keys, and successful-history collection, including current storage limitations. Workflow guides distinguish Runner emissions from persisted workflow signals; the incomplete context emit API is removed.
 - `DURABLE_EVENTS_PROPOSAL.md` and `DURABLE_RETENTION_PROPOSAL.md`: documentation-first proposals for the event bridge and successful-execution cleanup; these are not shipped API references.
 - `REMOTE_LANES.md`, `REMOTE_LANES_AI.md`, and `REMOTE_LANES_HTTP_POLICY.md`: transport topology and HTTP policy.

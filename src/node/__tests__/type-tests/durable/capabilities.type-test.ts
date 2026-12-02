@@ -83,7 +83,10 @@ type LegacyStore = Omit<
   | "createCheckpointExecution"
   | "getWorkflowTime"
 >;
-type LegacyService = Omit<IDurableService, "command" | "kickoffExecution">;
+type LegacyService = Omit<
+  IDurableService,
+  "command" | "kickoffExecution" | "reconcileSchedules"
+>;
 declare const oldStore: LegacyStore;
 declare const oldService: LegacyService;
 const store: IDurableStore = oldStore;

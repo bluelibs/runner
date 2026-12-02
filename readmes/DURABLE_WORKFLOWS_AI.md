@@ -353,6 +353,14 @@ Use `CronParser.isValid(expression, timezone)` and
 `CronParser.getNextRun(expression, from, timezone)` to validate and preview
 operator input before creating or updating a schedule.
 
+Use `durableRuntime.reconcileSchedules({ owner, schedules, availableWorkflows })`
+to preview a deploy manifest. Supply the complete desired cron/interval list
+for that owner and the planned fleet's exact workflow keys and pinned versions
+for the store namespace. `mode: "apply"` retires omitted schedules for that
+owner and fails before writing if a surviving active schedule has a missing
+workflow. See [Deployment-Owned Schedules](DURABLE_WORKFLOWS.md#deployment-owned-schedules)
+for the rollout and migration steps.
+
 ### Durable Workflows Studio
 
 The [Durable Workflows Studio example](../examples/durable-workflows-studio/README.md)
@@ -656,10 +664,11 @@ fails fast at startup if that contract is missing.
 
 ### Redis Streams Dispatch
 
+- Omit `queue` or set `queue.enabled: false` to execute workflow attempts locally. A queue configured with `url` and no `transport` uses RabbitMQ.
 - Select `queue: { transport: "redis-streams", consume: true }` with `redisWorkflow`. The store Redis URL is used unless the queue has its own `url`.
 - With `postgresWorkflow`, also set `queue.url` to the Redis endpoint. PostgreSQL still owns workflow state, timers, and its native result notifications.
 - Redis 6.2+ is required. Each worker consumes one delivery at a time and renews active delivery claims. Abandoned entries are reclaimed after `queue.visibilityTimeoutMs`, a positive integer in milliseconds (default 30000). Use an exclusive stream key for each durable namespace.
-- Omit `consume` on submit-only replicas. Existing queue configs default to RabbitMQ.
+- Omit `consume` on submit-only replicas.
 
 ## SQL Backends (`sqliteWorkflow` & `postgresWorkflow`)
 

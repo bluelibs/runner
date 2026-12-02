@@ -413,6 +413,10 @@ export type ScheduleStatus =
 export interface Schedule<TInput = unknown> {
   /** Implementation version selected when this schedule was created. */
   workflowVersion?: number;
+  /** Deployment owner when created through schedule reconciliation. */
+  owner?: string;
+  /** Managed timer identity used to fence obsolete deliveries after a change. */
+  timerId?: string;
   id: string;
   workflowKey: string;
   type: ScheduleType;
