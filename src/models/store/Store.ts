@@ -2,6 +2,7 @@ import {
   IResource,
   IsolationChannel,
   ITag,
+  OverridableElements,
   RegisterableItem,
   TagDependencyAccessor,
 } from "../../defs";
@@ -347,6 +348,7 @@ export class Store {
       debug?: DebugFriendlyConfig;
       executionContext?: RunResult<unknown>["runOptions"]["executionContext"];
       identity?: IdentityAsyncContext | null;
+      overrides?: readonly OverridableElements[];
     },
   ) {
     this.root = this.bootstrap.initializeStore(
@@ -387,6 +389,9 @@ export class Store {
 
   public processOverrides() {
     this.overrideManager.processOverrides();
+    if (this.root) {
+      this.root = this.resources.get(this.root.resource.id)!;
+    }
     this.registry.clearHookTargetResolutionCache();
     this.validator.runSanityChecks();
   }

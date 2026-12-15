@@ -21,8 +21,23 @@ import type { IAsyncContext } from "./asyncContext";
 import type { ExecutionJournal } from "./executionJournal";
 import type { RuntimeCallSource } from "./runtimeSource";
 import type { InferMatchPattern, MatchPattern } from "../tools/check";
+import type {
+  InferStandardSchemaOutput,
+  StandardSchemaV1,
+} from "./standardSchema";
 
 export * from "./symbols";
+export type {
+  InferStandardSchemaOutput,
+  StandardJSONSchemaV1Props,
+  StandardJSONSchemaV1Target,
+  StandardSchemaV1,
+  StandardSchemaV1Issue,
+  StandardSchemaV1PathSegment,
+  StandardSchemaV1Props,
+  StandardSchemaV1Result,
+  StandardSchemaV1Types,
+} from "./standardSchema";
 
 /**
  * Generic validation schema interface that can be implemented by any validation library.
@@ -47,6 +62,7 @@ export type ValidationSchemaClassConstructor<T = unknown> = abstract new (
 
 export type ValidationSchemaInput<T = unknown> =
   | IValidationSchema<T>
+  | StandardSchemaV1<any, T>
   | MatchPattern
   | ValidationSchemaClassConstructor<T>;
 
@@ -54,11 +70,13 @@ export type InferValidationSchemaInput<TSchema> = TSchema extends {
   parse(input: unknown): infer TParsed;
 }
   ? TParsed
-  : TSchema extends ValidationSchemaClassConstructor<infer TClass>
-    ? TClass
-    : TSchema extends MatchPattern
-      ? InferMatchPattern<TSchema>
-      : never;
+  : TSchema extends StandardSchemaV1<any, any>
+    ? InferStandardSchemaOutput<TSchema>
+    : TSchema extends ValidationSchemaClassConstructor<infer TClass>
+      ? TClass
+      : TSchema extends MatchPattern
+        ? InferMatchPattern<TSchema>
+        : never;
 
 export type ResolveValidationSchemaInput<
   TOverride,

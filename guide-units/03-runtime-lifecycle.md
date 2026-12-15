@@ -410,6 +410,14 @@ process.on("SIGTERM", async () => {
 });
 ```
 
+`RunResult` also implements `Symbol.asyncDispose`, so tests and short-lived scripts can bind disposal to lexical scope with `await using`:
+
+```typescript
+await using runtime = await run(app);
+await runtime.runTask(createUser, { email: "ada@example.com" });
+// runtime.dispose() runs automatically when this block exits, even on throw.
+```
+
 ### Disposal Lifecycle Events
 
 Manual `runtime.dispose()` and signal-based shutdown both follow:

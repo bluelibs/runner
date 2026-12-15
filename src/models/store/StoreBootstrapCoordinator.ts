@@ -2,6 +2,7 @@ import {
   IEvent,
   IEventEmissionCallOptions,
   IResource,
+  OverridableElements,
   RegisterableItem,
 } from "../../defs";
 import {
@@ -62,6 +63,7 @@ export class StoreBootstrapCoordinator {
       debug?: DebugFriendlyConfig;
       executionContext?: RunResult<unknown>["runOptions"]["executionContext"];
       identity?: IdentityAsyncContext | null;
+      overrides?: readonly OverridableElements[];
     },
   ): ResourceStoreElementType {
     if (this.isInitialized) {
@@ -86,6 +88,14 @@ export class StoreBootstrapCoordinator {
     for (const resource of this.state.resources.values()) {
       this.state.overrideManager.storeOverridesDeeply(
         resource.resource,
+        overrideTraversalVisited,
+      );
+    }
+
+    if (options?.overrides && options.overrides.length > 0) {
+      this.state.overrideManager.storeOverrideList(
+        rootEntry.resource.id,
+        options.overrides as readonly RegisterableItem[],
         overrideTraversalVisited,
       );
     }

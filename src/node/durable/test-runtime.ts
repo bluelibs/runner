@@ -10,6 +10,7 @@ import { createDurableTestSetup } from "./test-utils";
 import { DurableService } from "./core/DurableService";
 import type { DurableResource } from "./core/DurableResource";
 import { durableExecutionInvariantError } from "../../errors";
+import { asyncDisposeSymbol } from "../../runtime/asyncDispose";
 
 /** Test-only logical clock. Ownership, callback timeouts, and heartbeats keep real time. */
 class TestClockStore extends MemoryStore {
@@ -145,6 +146,10 @@ export function createDurableTestRuntime(
       await runtime?.dispose();
       runtime = undefined;
       backend = undefined;
+    },
+    /** Async disposal hook enabling `await using test = createDurableTestRuntime()`. */
+    [asyncDisposeSymbol](): Promise<void> {
+      return this.dispose();
     },
   };
 }

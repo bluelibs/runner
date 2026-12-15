@@ -1042,15 +1042,14 @@ Common pitfalls:
 2. **Registering both base and override in `.register([...])`** — keep base in `register`, put replacement in `.overrides([...])`.
 3. **Override target not in the graph** — ensure the base is registered first. For a separate instance, use a different id or `.fork("new-id")`.
 4. **Passing raw definitions to `.overrides([...])`** — wrap with `r.override(base, fn)` first.
-5. **Overriding the root app in tests** — prefer a wrapper resource:
+5. **Overriding dependencies on the root app in tests** — pass `overrides` directly to `run(app, { overrides: [...] })` instead of creating a wrapper resource, so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production:
 
 ```typescript
-r.resource("test")
-  .register([app])
-  .overrides([
+await using runtime = await run(app, {
+  overrides: [
     /* mocks */
-  ])
-  .build();
+  ],
+});
 ```
 
 If multiple overrides target the same id, Runner rejects the graph with a duplicate-target override error outside `test` mode. In `test` mode, duplicates are allowed so a wrapper harness can replace a deeper mock, and the outermost declaring resource wins. Overriding something not registered still throws, with a remediation hint.
@@ -3972,6 +3971,14 @@ process.on("SIGTERM", async () => {
 });
 ```
 
+`RunResult` also implements `Symbol.asyncDispose`, so tests and short-lived scripts can bind disposal to lexical scope with `await using`:
+
+```typescript
+await using runtime = await run(app);
+await runtime.runTask(createUser, { email: "ada@example.com" });
+// runtime.dispose() runs automatically when this block exits, even on throw.
+```
+
 ### Disposal Lifecycle Events
 
 Manual `runtime.dispose()` and signal-based shutdown both follow:
@@ -5902,7 +5909,8 @@ const createUser = r
 - `.inputSchema(...)`, `.resultSchema(...)`, `.configSchema(...)`, `.payloadSchema(...)`, and `.dataSchema(...)` all follow this same parse contract.
 - Decorated class shorthand such as `.inputSchema(UserDto)` or `.configSchema(AppConfig)` requires `@Match.Schema()` metadata.
 - Detailed builder-specific examples belong in the task/resource/event/error chapters; this section focuses on the shared schema contract across all of them.
-- Any schema library is valid if it implements `parse(input)`. Zod works directly and remains a great fit for richer refinement/transforms.
+- External schemas work through either `.parse(input)` (for example Zod or `CheckSchemaLike`) or the zero-dependency **Standard Schema v1** (`"~standard"`) contract (for example Valibot, ArkType, Effect Schema, TypeBox, and Zod v3.24+/v4). Both work across all builder schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`.
+- Standard Schema validation is synchronous: async Standard Schema validators fail fast with a validation error. When a schema exposes Standard JSON Schema v1 (`"~standard".jsonSchema.input`), Runner forwards it to `.toJSONSchema()`.
 
 Minimal custom `CheckSchemaLike` example:
 
@@ -7033,7 +7041,7 @@ When multiple overrides target the same definition in resolved `test` mode, the 
 
 ### Full Integration Testing (Full Pipeline)
 
-Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring.
+Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring. Pass `overrides` directly to `run(app, { overrides: [...] })` so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production, and use `await using` so disposal always runs even when an assertion fails.
 
 ```typescript
 import { run, r } from "@bluelibs/runner";
@@ -7045,30 +7053,21 @@ describe("User registration flow", () => {
       send: jest.fn().mockResolvedValue(true),
     }));
 
-    const testApp = r
-      .resource("testApp")
-      .register([...productionComponents])
-      .overrides([mockDb, mockMailer])
-      .build();
-
-    const { runTask, getResourceValue, dispose } = await run(testApp, {
+    await using runtime = await run(app, {
       mode: "test",
       logs: { printThreshold: null },
+      overrides: [mockDb, mockMailer],
     });
 
-    try {
-      const user = await runTask(registerUser, {
-        name: "Charlie",
-        email: "charlie@test.com",
-      });
+    const user = await runtime.runTask(registerUser, {
+      name: "Charlie",
+      email: "charlie@test.com",
+    });
 
-      expect(user.id).toBeDefined();
+    expect(user.id).toBeDefined();
 
-      const mailer = getResourceValue(realMailer);
-      expect(mailer.send).toHaveBeenCalled();
-    } finally {
-      await dispose();
-    }
+    const mailer = runtime.getResourceValue(realMailer);
+    expect(mailer.send).toHaveBeenCalled();
   });
 });
 ```
@@ -7076,10 +7075,11 @@ describe("User registration flow", () => {
 Important override rules:
 
 - `r.override(base, fn)` creates a replacement definition
-- `.overrides([...])` accepts override definitions only
+- `.overrides([...])` and `run(app, { overrides: [...] })` accept override definitions only
+- `run(app, { overrides: [...] })` applies overrides at the root resource after `app.overrides([...])`, preserving canonical ids and root isolation
 - duplicate override targets are allowed only in resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
 - in `test` mode, ancestor/descendant conflicts resolve to the outermost declaring resource
-- in `test` mode, same-resource duplicates resolve to the last declaration
+- in `test` mode, same-resource duplicates resolve to the last declaration (so `run(app, { overrides })` overrides `app.overrides([...])`)
 - unrelated duplicate override sources still fail fast, even in `test` mode
 - duplicate override targets fail fast outside `test` mode
 - do not place both base and override in `.register([...])`

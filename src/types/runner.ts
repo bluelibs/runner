@@ -9,7 +9,7 @@ import type {
 import type { IAsyncContext } from "./asyncContext";
 import { IResource, IResourceHealthReport } from "./resource";
 import { ITask } from "./task";
-import { TaskCallOptions } from "./utilities";
+import { OverridableElements, TaskCallOptions } from "./utilities";
 
 /**
  * Async context type accepted by `run(..., { identity })`.
@@ -136,6 +136,12 @@ export interface IRuntime<V = unknown> extends IHealthReporter {
 
   /** Disposes the runtime and all resources. */
   dispose(options?: RuntimeDisposeOptions): Promise<void>;
+
+  /**
+   * Async disposal hook enabling `await using runtime = await run(app)`.
+   * Delegates to `dispose()`.
+   */
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 /**
@@ -270,6 +276,19 @@ export type RunOptions = {
    * context inside the runtime so it can be used as a dependency.
    */
   identity?: IdentityAsyncContext;
+  /**
+   * Overrides applied to definitions within the root resource's subtree
+   * without wrapping the app in a throwaway parent resource.
+   *
+   * Accepts the same override definitions created by `r.override(...)` as
+   * `resource.overrides([...])`, preserving canonical IDs, root
+   * `isolate.exports`, and `runtime.value`. Follows Runner's standard override
+   * validation and mode-based precedence rules: outside `test` mode, duplicate
+   * override targets fail fast; in `test` mode, `run(..., { overrides })`
+   * declarations apply after the root resource's own `.overrides([...])`, so
+   * later entries win.
+   */
+  overrides?: OverridableElements[];
 };
 
 /**
@@ -310,6 +329,8 @@ export type ResolvedRunOptions = {
   executionContext: ExecutionContextConfig | null;
   /** Runtime-specific async context used for identity-aware framework behavior. */
   identity: IdentityAsyncContext | null;
+  /** Frozen root-level overrides supplied directly to `run(app, { overrides })`, when provided. */
+  overrides?: readonly OverridableElements[];
   /** Whether lazy resource startup is active. */
   lazy: boolean;
   /** Normalized lifecycle scheduling mode. */

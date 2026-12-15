@@ -108,7 +108,7 @@ When multiple overrides target the same definition in resolved `test` mode, the 
 
 ### Full Integration Testing (Full Pipeline)
 
-Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring.
+Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring. Pass `overrides` directly to `run(app, { overrides: [...] })` so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production, and use `await using` so disposal always runs even when an assertion fails.
 
 ```typescript
 import { run, r } from "@bluelibs/runner";
@@ -120,30 +120,21 @@ describe("User registration flow", () => {
       send: jest.fn().mockResolvedValue(true),
     }));
 
-    const testApp = r
-      .resource("testApp")
-      .register([...productionComponents])
-      .overrides([mockDb, mockMailer])
-      .build();
-
-    const { runTask, getResourceValue, dispose } = await run(testApp, {
+    await using runtime = await run(app, {
       mode: "test",
       logs: { printThreshold: null },
+      overrides: [mockDb, mockMailer],
     });
 
-    try {
-      const user = await runTask(registerUser, {
-        name: "Charlie",
-        email: "charlie@test.com",
-      });
+    const user = await runtime.runTask(registerUser, {
+      name: "Charlie",
+      email: "charlie@test.com",
+    });
 
-      expect(user.id).toBeDefined();
+    expect(user.id).toBeDefined();
 
-      const mailer = getResourceValue(realMailer);
-      expect(mailer.send).toHaveBeenCalled();
-    } finally {
-      await dispose();
-    }
+    const mailer = runtime.getResourceValue(realMailer);
+    expect(mailer.send).toHaveBeenCalled();
   });
 });
 ```
@@ -151,10 +142,11 @@ describe("User registration flow", () => {
 Important override rules:
 
 - `r.override(base, fn)` creates a replacement definition
-- `.overrides([...])` accepts override definitions only
+- `.overrides([...])` and `run(app, { overrides: [...] })` accept override definitions only
+- `run(app, { overrides: [...] })` applies overrides at the root resource after `app.overrides([...])`, preserving canonical ids and root isolation
 - duplicate override targets are allowed only in resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
 - in `test` mode, ancestor/descendant conflicts resolve to the outermost declaring resource
-- in `test` mode, same-resource duplicates resolve to the last declaration
+- in `test` mode, same-resource duplicates resolve to the last declaration (so `run(app, { overrides })` overrides `app.overrides([...])`)
 - unrelated duplicate override sources still fail fast, even in `test` mode
 - duplicate override targets fail fast outside `test` mode
 - do not place both base and override in `.register([...])`

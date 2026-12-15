@@ -47,6 +47,14 @@ import {
   remapValueForSchemaDeserialize,
   type SerializerClassConstructor,
 } from "./field-metadata";
+import {
+  isStandardSchemaV1,
+  toValidationSchemaFromStandard,
+} from "../tools/standardSchema";
+import type {
+  InferStandardSchemaOutput,
+  StandardSchemaV1,
+} from "../types/standardSchema";
 import { isClassConstructor } from "../tools/typeChecks";
 import { createEsSerializerFieldDecorator } from "./decorators";
 import {
@@ -103,6 +111,23 @@ function normalizeSchemaOption(schema: unknown): unknown {
     };
   }
 
+  if (typeof schema === "object" && schema !== null && "parse" in schema) {
+    const parse = (schema as { parse?: unknown }).parse;
+    if (typeof parse !== "function") {
+      validationError(
+        "Invalid deserialize() schema option: expected an object with a parse(input) function.",
+      );
+    }
+
+    return schema;
+  }
+
+  if (isStandardSchemaV1(schema)) {
+    return toValidationSchemaFromStandard(schema, (message) =>
+      genericError.new({ message }),
+    );
+  }
+
   if (isClassConstructor(schema)) {
     const schemaCtor = schema as SerializerClassConstructor;
     let schemaPattern: SerializerSchemaLike | undefined;
@@ -119,17 +144,6 @@ function normalizeSchemaOption(schema: unknown): unknown {
         return check(remapped, schema as never);
       },
     };
-  }
-
-  if (typeof schema === "object" && schema !== null && "parse" in schema) {
-    const parse = (schema as { parse?: unknown }).parse;
-    if (typeof parse !== "function") {
-      validationError(
-        "Invalid deserialize() schema option: expected an object with a parse(input) function.",
-      );
-    }
-
-    return schema;
   }
 
   return Match.compile(schema as never);
@@ -313,6 +327,10 @@ export class Serializer {
     payload: string,
     options: { schema: SerializerSchemaLike<TSchemaParsed> },
   ): TSchemaParsed;
+  public parse<TSchema extends StandardSchemaV1<any, any>>(
+    payload: string,
+    options: { schema: TSchema },
+  ): InferStandardSchemaOutput<TSchema>;
   public parse<T = unknown>(
     payload: string,
     options?: SerializerDeserializeOptions,
@@ -368,6 +386,10 @@ export class Serializer {
     payload: string,
     options: { schema: SerializerSchemaLike<TSchemaParsed> },
   ): TSchemaParsed;
+  public deserialize<TSchema extends StandardSchemaV1<any, any>>(
+    payload: string,
+    options: { schema: TSchema },
+  ): InferStandardSchemaOutput<TSchema>;
   public deserialize<T = unknown>(
     payload: string,
     options?: SerializerDeserializeOptions,

@@ -114,8 +114,8 @@ await runtime.dispose();
   - event -> `.payloadSchema(...)`
   - error -> `.dataSchema(...)`
 - Tasks use `.resultSchema()` for output validation.
-- Schema slots accept: raw Match patterns, compiled Match schemas, decorator-backed classes, or any schema object exposing `parse(...)`.
-- Schema resolution prefers `parse(input)` when present. Otherwise Runner compiles raw Match patterns once and reuses the compiled schema.
+- Schema slots accept: raw Match patterns, compiled Match schemas, decorator-backed classes, Standard Schema v1 (`"~standard"`) schemas (Valibot, ArkType, Effect Schema, TypeBox, Zod v3.24+/v4), or any schema object exposing `parse(...)`.
+- Schema resolution prefers `parse(input)` when present, then Standard Schema v1 (`"~standard"`), then decorated class shorthand, then raw Match patterns compiled once and reused. Standard Schema validation is synchronous (async validators fail fast) and forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `toJSONSchema()` when present.
 - Prefer `Match.compile(...)` when you want to reuse a schema value yourself or access `.pattern`, `.parse()`, `.test()`, and `.toJSONSchema()` directly.
 
 ```ts
@@ -175,6 +175,7 @@ Important run options:
 - `errorBoundary: true`: install process-level unhandled error capture and route it through `onUnhandledError`
 - `executionContext: true | { ... }`: enable correlation ids and inherited execution signals, with optional frame tracking and cycle detection
 - `identity: myIdentityContext`: override which registered async context Runner reads for identity-aware framework behavior
+- `overrides: [...]`: apply `r.override(...)` replacements at the root resource without wrapping `app` in a throwaway resource, preserving canonical ids, root `isolate.exports`, and `runtime.value`
 - `mode: "dev" | "pre-prod" | "prod" | "test"`: override environment-based mode detection; existing `RunnerMode` enum members are also accepted
 - `pre-prod` is also detected from `NODE_ENV=pre-prod`; it keeps normal override restrictions. Explicit `mode` does not change `NODE_ENV`.
 
@@ -207,7 +208,7 @@ See [Resources](#resources) for detailed `cooldown()` semantics.
 
 Disposal modes:
 
-- `runtime.dispose()`: normal graceful path above.
+- `runtime.dispose()`: normal graceful path above. `RunResult` also implements `Symbol.asyncDispose` for `await using runtime = await run(app)`.
 - `runtime.dispose({ force: true })`: skip any graceful phases that have not started yet (cooldown, cooldownWindow, disposing event, drain, abortWindow, drained event) and jump directly to resource `dispose()` in reverse dependency order. Does not preempt lifecycle work already in flight.
 
 Pause and recovery:
@@ -499,7 +500,7 @@ Important rules:
 Custom schema notes:
 
 - The supported way to create reusable custom patterns is to compose Match-native helpers into named constants.
-- `CheckSchemaLike<T>`: implement `parse(input): T`, optionally `toJSONSchema()`. Works for schema slots and `check(...)` but is not a nested Match-pattern extension point.
+- `CheckSchemaLike<T>`: implement `parse(input): T`, optionally `toJSONSchema()`. Standard Schema v1 (`"~standard"`) schemas are also accepted directly in schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`. Neither is a nested Match-pattern extension point.
 - In custom schemas, a normal thrown error is the right fit. Use `errors.matchError.new({ path: "$", failures: [...] })` only when you need Match-style failure metadata.
 
 Common helpers: `NonEmptyString`, `Email`, `Integer`, `UUID`, `URL`, `Range({ min?, max?, inclusive?, integer? })`, `Optional(...)`, `OneOf(...)`, `ObjectIncluding(...)`, `MapOf(...)`, `ArrayOf(...)`, `Lazy(...)`, `Where(...)`, `WithMessage(...)`.
@@ -566,9 +567,9 @@ Important rules:
 
 ## Testing
 
-- In unit tests, build the smallest root resource that expresses the contract you care about.
-- Run it with `await run(app)`. Assert through `runTask`, `emitEvent`, `getResourceValue`, or `getResourceConfig`.
-- `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids.
+- In unit tests, build the smallest root resource that expresses the contract you care about, or run your real `app` with `await using runtime = await run(app, { overrides: [...] })`.
+- Assert through `runTask`, `emitEvent`, `getResourceValue`, or `getResourceConfig`. `await using` disposes the runtime automatically on exit or throw.
+- `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids. Pass overrides via `run(app, { overrides: [...] })` or `.overrides([...])`.
 - Duplicate override targets are allowed only in resolved `test` mode.
   The outermost declaring resource wins, and same-resource duplicates use the last declaration.
 
@@ -621,7 +622,7 @@ Overrides:
 
 - Use `r.override(base, fn)` when you need to replace behavior while preserving the original id.
 - For resources only, `r.override(resource, { context, init, ready, cooldown, dispose })` also supported. Object-form inherits unspecified hooks from base and may add new stages.
-- `.overrides([...])` applies override definitions during bootstrap.
+- `.overrides([...])` and `run(app, { overrides: [...] })` apply override definitions during bootstrap. `run(app, { overrides })` declares overrides at the root resource after `app.overrides([...])`, keeping canonical ids and root `isolate.exports` unchanged.
 - Override direction is downstream-only: declare overrides from the resource that owns the target subtree or from one of its ancestors. Child resources cannot replace parent-owned or sibling-owned definitions.
 - Override targets must already exist in the graph.
 - Outside `test` mode, duplicate override targets fail fast. In `test`, the outermost declaring resource wins and same-resource duplicates use the last declaration.

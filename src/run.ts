@@ -121,6 +121,7 @@ export async function run<C, V extends Promise<any>>(
       debug: normalizedOptions.debug,
       executionContext: normalizedOptions.executionContext,
       identity: normalizedOptions.identity,
+      overrides: normalizedOptions.overrides,
     });
     throwIfShutdownRequested("store initialization");
 

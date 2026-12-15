@@ -1,3 +1,12 @@
+import { genericError } from "../../errors/generic.errors";
+import {
+  isStandardSchemaV1,
+  toValidationSchemaFromStandard,
+} from "../standardSchema";
+import type {
+  InferStandardSchemaOutput,
+  StandardSchemaV1,
+} from "../../types/standardSchema";
 import { createMatchError } from "./errors";
 import {
   ClassPattern,
@@ -65,6 +74,11 @@ export function check<TSchema extends CheckSchemaLike<unknown>>(
 ): TSchema extends ClassPattern<any>
   ? DataOnly<InferCheckSchema<TSchema>>
   : InferCheckSchema<TSchema>;
+export function check<TSchema extends StandardSchemaV1<any, any>>(
+  value: unknown,
+  schema: TSchema,
+  options?: CheckOptions,
+): InferStandardSchemaOutput<TSchema>;
 export function check<TPattern extends MatchPattern, TValue>(
   value: TValue &
     EnsurePatternOverlap<TValue, InferMatchPattern<NoInfer<TPattern>>>,
@@ -80,6 +94,12 @@ export function check(
 
   if (isCheckSchemaLike(pattern)) {
     return pattern.parse(value);
+  }
+
+  if (isStandardSchemaV1(pattern)) {
+    return toValidationSchemaFromStandard(pattern, (message) =>
+      genericError.new({ message }),
+    ).parse(value);
   }
 
   const collectAll = hasExplicitPolicy
@@ -164,9 +184,11 @@ export const Match = Object.freeze({
 
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export declare namespace Match {
-  /** Infers the parsed output type of a Match pattern or schema-like value. */
+  /** Infers the parsed output type of a Match pattern, parser-like schema, or Standard Schema v1 value. */
   type infer<TSchemaOrPattern> =
     TSchemaOrPattern extends CheckSchemaLike<unknown>
       ? InferCheckSchema<TSchemaOrPattern>
-      : InferMatchPattern<TSchemaOrPattern>;
+      : TSchemaOrPattern extends StandardSchemaV1<any, any>
+        ? InferStandardSchemaOutput<TSchemaOrPattern>
+        : InferMatchPattern<TSchemaOrPattern>;
 }

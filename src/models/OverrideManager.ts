@@ -292,13 +292,21 @@ export class OverrideManager {
     visited.add(element.id);
 
     const overrides = element.overrides as Array<RegisterableItem>;
+    this.storeOverrideList(element.id, overrides, visited);
+  }
+
+  storeOverrideList(
+    sourceId: string,
+    overrides: ReadonlyArray<RegisterableItem | null | undefined>,
+    visited: Set<string>,
+  ) {
     overrides.forEach((override) => {
       if (!override) {
         return;
       }
       if (!this.isOverrideBranded(override)) {
         overrideDefinitionRequiredError.throw({
-          sourceId: element.id,
+          sourceId,
           receivedId: this.getMaybeOverrideId(override),
         });
       }
@@ -308,17 +316,17 @@ export class OverrideManager {
         this.storeOverridesDeeply(supportedOverride, visited);
       }
 
-      const targetId = this.getOverrideTargetId(element.id, supportedOverride);
+      const targetId = this.getOverrideTargetId(sourceId, supportedOverride);
       if (this.hasRegisteredOverrideTarget(targetId, supportedOverride)) {
         this.assertOverrideWithinDeclaringSubtree(
-          element.id,
+          sourceId,
           targetId,
           supportedOverride,
         );
       }
-      this.overrideRequests.push({ source: element.id, override });
+      this.overrideRequests.push({ source: sourceId, override });
       this.storeOverrideCandidate(targetId, {
-        source: element.id,
+        source: sourceId,
         override: supportedOverride,
       });
     });

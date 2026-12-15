@@ -169,24 +169,20 @@ describe("createUser", () => {
 ```typescript
 describe("createUser (integration)", () => {
   it("creates user through full pipeline", async () => {
-    // r.override(base, fn) builds replacement definitions
-    // .overrides([...]) applies them in this test container
-    const testApp = r
-      .resource("test")
-      .register([app])
-      .overrides([
+    // Pass r.override(...) directly to run() while keeping canonical ids intact.
+    // `await using` disposes the runtime automatically when the test ends.
+    await using runtime = await run(app, {
+      overrides: [
         r.override(db, async () => mockDb),
         r.override(mailer, async () => mockMailer),
-      ])
-      .build();
+      ],
+    });
 
-    const { runTask, dispose } = await run(testApp);
-    const result = await runTask(createUser, {
+    const result = await runtime.runTask(createUser, {
       name: "Ada",
       email: "ada@test.com",
     });
     expect(result.id).toBeDefined();
-    await dispose();
   });
 });
 ```

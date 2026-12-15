@@ -794,15 +794,14 @@ Common pitfalls:
 2. **Registering both base and override in `.register([...])`** — keep base in `register`, put replacement in `.overrides([...])`.
 3. **Override target not in the graph** — ensure the base is registered first. For a separate instance, use a different id or `.fork("new-id")`.
 4. **Passing raw definitions to `.overrides([...])`** — wrap with `r.override(base, fn)` first.
-5. **Overriding the root app in tests** — prefer a wrapper resource:
+5. **Overriding dependencies on the root app in tests** — pass `overrides` directly to `run(app, { overrides: [...] })` instead of creating a wrapper resource, so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production:
 
 ```typescript
-r.resource("test")
-  .register([app])
-  .overrides([
+await using runtime = await run(app, {
+  overrides: [
     /* mocks */
-  ])
-  .build();
+  ],
+});
 ```
 
 If multiple overrides target the same id, Runner rejects the graph with a duplicate-target override error outside `test` mode. In `test` mode, duplicates are allowed so a wrapper harness can replace a deeper mock, and the outermost declaring resource wins. Overriding something not registered still throws, with a remediation hint.

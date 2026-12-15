@@ -14,6 +14,7 @@ This directory holds focused helpers shared by definitions and runtime orchestra
 - `definitionId.ts` distinguishes source, local, canonical, and storage IDs. `isSameDefinition.ts` handles stable lineage identity and configured wrappers.
 - `scope.ts`, `subtreeOf.ts`, and `classifyIsolationEntry.ts` define selector semantics; `buildUniversalManifest.ts` builds portable upload manifests and collects file sources.
 - [check/AGENTS.md](check/AGENTS.md) explains validation, matching, schemas, and hydration behind `check.ts`.
+- `standardSchema.ts` detects and adapts Standard Schema v1 (`"~standard"`) objects and callable schemas into synchronous `IValidationSchema` adapters (forwarding Standard JSON Schema v1 when present and failing fast on async validators).
 - `deepFreeze.ts` memoizes only successful traversals without skipped opaque descendants; shallow freezing, cycles and caller-provided traversal exclusions retain their contracts.
 
 ## Contracts To Preserve
