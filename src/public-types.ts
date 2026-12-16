@@ -70,6 +70,10 @@ export type {
 export type { ResourceCooldownAdmissionTargets } from "./types/resource";
 
 export type { ITimerHandle, ITimers } from "./types/timers";
+export type {
+  AsyncDisposeSymbolKey,
+  WithAsyncDispose,
+} from "./runtime/asyncDispose";
 
 /**
  * Minimal identity payload Runner understands for identity-aware framework

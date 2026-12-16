@@ -208,7 +208,7 @@ See [Resources](#resources) for detailed `cooldown()` semantics.
 
 Disposal modes:
 
-- `runtime.dispose()`: normal graceful path above. `RunResult` also exposes `[Symbol.asyncDispose]()` for `await using runtime = await run(app)` (requires `@types/node` or `ESNext.Disposable` in TypeScript `lib`; otherwise use `try/finally` with `await runtime.dispose()`).
+- `runtime.dispose()`: normal graceful path above. `RunResult` also exposes `[Symbol.asyncDispose]()` for `await using runtime = await run(app)` (requires `Symbol.asyncDispose` at runtime and `@types/node` or `ESNext.Disposable` in TypeScript `lib`; install any runtime polyfill before `run(app)`, or use `try/finally` with `await runtime.dispose()`).
 - `runtime.dispose({ force: true })`: skip any graceful phases that have not started yet (cooldown, cooldownWindow, disposing event, drain, abortWindow, drained event) and jump directly to resource `dispose()` in reverse dependency order. Does not preempt lifecycle work already in flight.
 
 Pause and recovery:
@@ -567,7 +567,7 @@ Important rules:
 
 ## Testing
 
-- In unit tests, build the smallest root resource that expresses the contract you care about, or run your real `app` with `await using runtime = await run(app, { overrides: [...] })` (or `const runtime = await run(...)` with `try/finally` + `await runtime.dispose()` when `ESNext.Disposable` / `@types/node` types are not enabled).
+- In unit tests, build the smallest root resource that expresses the contract you care about, or run your real `app` with `await using runtime = await run(app, { overrides: [...] })` (requires `Symbol.asyncDispose` at runtime and `@types/node` or `ESNext.Disposable` types; install any runtime polyfill before `run(app)`, or use `try/finally` + `await runtime.dispose()`).
 - Assert through `runTask`, `emitEvent`, `getResourceValue`, or `getResourceConfig`. `await using` disposes the runtime automatically on exit or throw.
 - `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids. Pass overrides via `run(app, { overrides: [...] })` or `.overrides([...])`.
 - Duplicate override targets are allowed only in resolved `test` mode.
