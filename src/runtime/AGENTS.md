@@ -11,7 +11,7 @@ This small directory supports process-level runtime bookkeeping and standard dec
 - `activeRunResults.ts` tracks live `RunResult` instances and returns a copied set for snapshots.
 - `activeRunResultsForTests.ts` disposes tracked runtimes, optionally retaining the runtimes present before a test.
 - `ensureSymbolMetadata.ts` installs `Symbol.metadata` only when the runtime does not provide it.
-- `asyncDispose.ts` resolves `Symbol.asyncDispose` (falling back to `Symbol.for("Symbol.asyncDispose")`) for `RunResult` and `DurableTestRuntime`.
+- `asyncDispose.ts` dynamically attaches `[Symbol.asyncDispose]()` at runtime creation time and exports conditional `WithAsyncDispose` typing for `RunResult` and `DurableTestRuntime` without requiring `ESNext.Disposable` in downstream `skipLibCheck: false` builds.
 - `../run.ts` registers a successful live run and unregisters it during artifact disposal. Dry runs do not enter the active-run set.
 - `../__tests__/jest.setup.ts` snapshots before each test and performs cleanup afterward.
 

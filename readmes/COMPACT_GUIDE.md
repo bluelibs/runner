@@ -115,7 +115,7 @@ await runtime.dispose();
   - error -> `.dataSchema(...)`
 - Tasks use `.resultSchema()` for output validation.
 - Schema slots accept: raw Match patterns, compiled Match schemas, decorator-backed classes, Standard Schema v1 (`"~standard"`) schemas (Valibot, ArkType, Effect Schema, TypeBox, Zod v3.24+/v4), or any schema object exposing `parse(...)`.
-- Schema resolution prefers `parse(input)` when present, then Standard Schema v1 (`"~standard"`), then decorated class shorthand, then raw Match patterns compiled once and reused. Standard Schema validation is synchronous (async validators fail fast) and forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `toJSONSchema()` when present.
+- Schema resolution prefers `parse(input)` when present, then Standard Schema v1 (`"~standard"`), then decorated class shorthand, then raw Match patterns compiled once and reused. Standard Schema validation is synchronous (async validators fail fast); when Runner adapts a Standard Schema (rather than keeping a `.parse()` schema unchanged), it forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `toJSONSchema()` when present.
 - Prefer `Match.compile(...)` when you want to reuse a schema value yourself or access `.pattern`, `.parse()`, `.test()`, and `.toJSONSchema()` directly.
 
 ```ts
@@ -208,7 +208,7 @@ See [Resources](#resources) for detailed `cooldown()` semantics.
 
 Disposal modes:
 
-- `runtime.dispose()`: normal graceful path above. `RunResult` also implements `Symbol.asyncDispose` for `await using runtime = await run(app)`.
+- `runtime.dispose()`: normal graceful path above. `RunResult` also exposes `[Symbol.asyncDispose]()` for `await using runtime = await run(app)` (requires `@types/node` or `ESNext.Disposable` in TypeScript `lib`; otherwise use `try/finally` with `await runtime.dispose()`).
 - `runtime.dispose({ force: true })`: skip any graceful phases that have not started yet (cooldown, cooldownWindow, disposing event, drain, abortWindow, drained event) and jump directly to resource `dispose()` in reverse dependency order. Does not preempt lifecycle work already in flight.
 
 Pause and recovery:
@@ -567,7 +567,7 @@ Important rules:
 
 ## Testing
 
-- In unit tests, build the smallest root resource that expresses the contract you care about, or run your real `app` with `await using runtime = await run(app, { overrides: [...] })`.
+- In unit tests, build the smallest root resource that expresses the contract you care about, or run your real `app` with `await using runtime = await run(app, { overrides: [...] })` (or `const runtime = await run(...)` with `try/finally` + `await runtime.dispose()` when `ESNext.Disposable` / `@types/node` types are not enabled).
 - Assert through `runTask`, `emitEvent`, `getResourceValue`, or `getResourceConfig`. `await using` disposes the runtime automatically on exit or throw.
 - `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids. Pass overrides via `run(app, { overrides: [...] })` or `.overrides([...])`.
 - Duplicate override targets are allowed only in resolved `test` mode.

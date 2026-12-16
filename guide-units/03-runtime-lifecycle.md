@@ -410,7 +410,7 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-`RunResult` also implements `Symbol.asyncDispose`, so tests and short-lived scripts can bind disposal to lexical scope with `await using`:
+`RunResult` also attaches `[Symbol.asyncDispose]()` dynamically when the runtime is created, so tests and short-lived scripts can bind disposal to lexical scope with `await using` (requires `@types/node` or `ESNext.Disposable` in TypeScript `lib`; otherwise use `try { ... } finally { await runtime.dispose(); }`). On runtimes without a native `Symbol.asyncDispose`, install any custom polyfill before calling `run(app)`.
 
 ```typescript
 await using runtime = await run(app);

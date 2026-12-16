@@ -136,9 +136,25 @@ export async function verifyDxTypes() {
 
   const asAsyncDisposable: AsyncDisposable = runtime;
   const asIRuntime: IRuntime<unknown> = runtime;
-  const iRuntimeAsDisposable: AsyncDisposable = asIRuntime;
+  // IRuntime stays backward-compatible without requiring [Symbol.asyncDispose].
+  const mockIRuntime: IRuntime<string> = {
+    state: "running",
+    runOptions: runtime.runOptions,
+    root: app as never,
+    runTask: runtime.runTask,
+    emitEvent: runtime.emitEvent,
+    getResourceValue: runtime.getResourceValue,
+    getLazyResourceValue: runtime.getLazyResourceValue,
+    getResourceConfig: runtime.getResourceConfig,
+    getHealth: runtime.getHealth,
+    pause: runtime.pause,
+    resume: runtime.resume,
+    recoverWhen: runtime.recoverWhen,
+    dispose: runtime.dispose,
+  };
   void asAsyncDisposable;
-  void iRuntimeAsDisposable;
+  void asIRuntime;
+  void mockIRuntime;
 
   const out = await runtime.runTask(typedTask, {
     email: "a@b.com",

@@ -312,11 +312,15 @@ export class OverrideManager {
       }
 
       const supportedOverride = this.toSupportedOverride(override);
+      const targetId = this.getOverrideTargetId(sourceId, supportedOverride);
       if (utils.isResource(supportedOverride)) {
-        this.storeOverridesDeeply(supportedOverride, visited);
+        const registeredResource =
+          this.registry.resources.get(targetId)?.resource;
+        if (registeredResource) {
+          this.storeOverridesDeeply(registeredResource, visited);
+        }
       }
 
-      const targetId = this.getOverrideTargetId(sourceId, supportedOverride);
       if (this.hasRegisteredOverrideTarget(targetId, supportedOverride)) {
         this.assertOverrideWithinDeclaringSubtree(
           sourceId,

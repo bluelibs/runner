@@ -170,7 +170,8 @@ describe("createUser", () => {
 describe("createUser (integration)", () => {
   it("creates user through full pipeline", async () => {
     // Pass r.override(...) directly to run() while keeping canonical ids intact.
-    // `await using` disposes the runtime automatically when the test ends.
+    // `await using` disposes the runtime automatically when the test ends
+    // (requires `@types/node` or `ESNext.Disposable`; otherwise use `try/finally` + `runtime.dispose()`).
     await using runtime = await run(app, {
       overrides: [
         r.override(db, async () => mockDb),

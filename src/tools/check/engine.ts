@@ -1,4 +1,5 @@
 import { genericError } from "../../errors/generic.errors";
+import { hasParseFunction } from "../typeChecks";
 import {
   isStandardSchemaV1,
   toValidationSchemaFromStandard,
@@ -97,6 +98,10 @@ export function check(
   }
 
   if (isStandardSchemaV1(pattern)) {
+    if (hasParseFunction(pattern)) {
+      return pattern.parse(value);
+    }
+
     return toValidationSchemaFromStandard(pattern, (message) =>
       genericError.new({ message }),
     ).parse(value);

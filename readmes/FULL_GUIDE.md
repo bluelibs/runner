@@ -1045,6 +1045,8 @@ Common pitfalls:
 5. **Overriding dependencies on the root app in tests** — pass `overrides` directly to `run(app, { overrides: [...] })` instead of creating a wrapper resource, so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production:
 
 ```typescript
+// `await using` requires ambient disposable types (`@types/node` or `ESNext.Disposable` in `tsconfig.json`).
+// Otherwise use `const runtime = await run(app, { overrides: [...] })` with `try { ... } finally { await runtime.dispose(); }`.
 await using runtime = await run(app, {
   overrides: [
     /* mocks */
@@ -3971,7 +3973,7 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-`RunResult` also implements `Symbol.asyncDispose`, so tests and short-lived scripts can bind disposal to lexical scope with `await using`:
+`RunResult` also attaches `[Symbol.asyncDispose]()` dynamically when the runtime is created, so tests and short-lived scripts can bind disposal to lexical scope with `await using` (requires `@types/node` or `ESNext.Disposable` in TypeScript `lib`; otherwise use `try { ... } finally { await runtime.dispose(); }`). On runtimes without a native `Symbol.asyncDispose`, install any custom polyfill before calling `run(app)`.
 
 ```typescript
 await using runtime = await run(app);
@@ -5910,7 +5912,7 @@ const createUser = r
 - Decorated class shorthand such as `.inputSchema(UserDto)` or `.configSchema(AppConfig)` requires `@Match.Schema()` metadata.
 - Detailed builder-specific examples belong in the task/resource/event/error chapters; this section focuses on the shared schema contract across all of them.
 - External schemas work through either `.parse(input)` (for example Zod or `CheckSchemaLike`) or the zero-dependency **Standard Schema v1** (`"~standard"`) contract (for example Valibot, ArkType, Effect Schema, TypeBox, and Zod v3.24+/v4). Both work across all builder schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`.
-- Standard Schema validation is synchronous: async Standard Schema validators fail fast with a validation error. When a schema exposes Standard JSON Schema v1 (`"~standard".jsonSchema.input`), Runner forwards it to `.toJSONSchema()`.
+- Standard Schema validation is synchronous: async Standard Schema validators fail fast with a validation error. When Runner adapts a Standard Schema (rather than returning an object that already exposes `.parse()` unchanged), it forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `.toJSONSchema()` when present.
 
 Minimal custom `CheckSchemaLike` example:
 
@@ -7041,10 +7043,12 @@ When multiple overrides target the same definition in resolved `test` mode, the 
 
 ### Full Integration Testing (Full Pipeline)
 
-Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring. Pass `overrides` directly to `run(app, { overrides: [...] })` so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production, and use `await using` so disposal always runs even when an assertion fails.
+Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring. Pass `overrides` directly to `run(app, { overrides: [...] })` so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production, and use `await using` so disposal always runs even when an assertion fails (requires `@types/node` or `ESNext.Disposable` in `tsconfig.json`; otherwise use `try { ... } finally { await runtime.dispose(); }`).
 
 ```typescript
 import { run, r } from "@bluelibs/runner";
+import { app, realDb, realMailer, registerUser } from "./app";
+import { InMemoryDatabase } from "./test-helpers";
 
 describe("User registration flow", () => {
   it("creates a user, sends email, and tracks analytics", async () => {

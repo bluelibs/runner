@@ -108,10 +108,12 @@ When multiple overrides target the same definition in resolved `test` mode, the 
 
 ### Full Integration Testing (Full Pipeline)
 
-Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring. Pass `overrides` directly to `run(app, { overrides: [...] })` so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production, and use `await using` so disposal always runs even when an assertion fails.
+Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring. Pass `overrides` directly to `run(app, { overrides: [...] })` so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production, and use `await using` so disposal always runs even when an assertion fails (requires `@types/node` or `ESNext.Disposable` in `tsconfig.json`; otherwise use `try { ... } finally { await runtime.dispose(); }`).
 
 ```typescript
 import { run, r } from "@bluelibs/runner";
+import { app, realDb, realMailer, registerUser } from "./app";
+import { InMemoryDatabase } from "./test-helpers";
 
 describe("User registration flow", () => {
   it("creates a user, sends email, and tracks analytics", async () => {

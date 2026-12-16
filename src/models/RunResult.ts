@@ -40,7 +40,7 @@ import { globalResources } from "../globals/globalResources";
 import type { ITimers } from "../types/timers";
 import { RuntimeRecoveryController } from "./runtime/RuntimeRecoveryController";
 import { RuntimeInspector } from "./runtime-inspector/RuntimeInspector";
-import { asyncDisposeSymbol } from "../runtime/asyncDispose";
+import { attachAsyncDispose } from "../runtime/asyncDispose";
 
 const runtimeApiSource = runtimeSource.runtime("runtime.api");
 const runtimeApiTaskOptions: TaskCallOptions = Object.freeze({
@@ -186,6 +186,7 @@ export class RunResult<V> implements IInspectableRuntime<V> {
       onResume: () => this.store.getLifecycleAdmissionController().resume(),
       onUnhandledError: this.store.onUnhandledError,
     });
+    attachAsyncDispose(this, () => this.dispose());
   }
 
   /**
@@ -736,12 +737,4 @@ export class RunResult<V> implements IInspectableRuntime<V> {
 
     return this.#disposePromise;
   };
-
-  /**
-   * Async disposal hook enabling `await using runtime = await run(app)`.
-   * Delegates directly to {@link dispose}.
-   */
-  public [asyncDisposeSymbol](): Promise<void> {
-    return this.dispose();
-  }
 }

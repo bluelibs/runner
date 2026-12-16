@@ -797,6 +797,8 @@ Common pitfalls:
 5. **Overriding dependencies on the root app in tests** — pass `overrides` directly to `run(app, { overrides: [...] })` instead of creating a wrapper resource, so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production:
 
 ```typescript
+// `await using` requires ambient disposable types (`@types/node` or `ESNext.Disposable` in `tsconfig.json`).
+// Otherwise use `const runtime = await run(app, { overrides: [...] })` with `try { ... } finally { await runtime.dispose(); }`.
 await using runtime = await run(app, {
   overrides: [
     /* mocks */

@@ -101,6 +101,29 @@ describe("run(app, { overrides })", () => {
     expect(seen).toEqual(["mock:now"]);
   });
 
+  it("overriding a nested resource that declares its own overrides preserves canonical ownership", async () => {
+    const leafTask = r
+      .task("leafTask")
+      .run(async () => "base-task")
+      .build();
+
+    const child = r
+      .resource("child")
+      .register([leafTask])
+      .overrides([r.override(leafTask, async () => "child-overridden-task")])
+      .init(async () => "real-child")
+      .build();
+
+    const app = r.resource("app").register([child]).build();
+
+    await using runtime = await run(app, {
+      overrides: [r.override(child, async () => "mock-child")],
+    });
+
+    expect(runtime.getResourceValue(child)).toBe("mock-child");
+    expect(await runtime.runTask(leafTask)).toBe("child-overridden-task");
+  });
+
   it("follows mode-based override precedence and fails fast on duplicates outside test mode", async () => {
     const compute = r
       .task("compute")

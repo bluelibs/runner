@@ -1,6 +1,6 @@
 import { r, run } from "../../index";
 import {
-  asyncDisposeSymbol,
+  attachAsyncDispose,
   getAsyncDisposeSymbol,
 } from "../../runtime/asyncDispose";
 
@@ -61,14 +61,16 @@ describe("run() Symbol.asyncDispose support", () => {
       .build();
 
     const runtime = await run(app);
-    await runtime[asyncDisposeSymbol]();
+    await runtime[Symbol.asyncDispose]();
     await runtime.dispose();
-    await runtime[asyncDisposeSymbol]();
+    await runtime[Symbol.asyncDispose]();
 
     expect(disposeCount).toBe(1);
   });
 
-  it("resolves native Symbol.asyncDispose and falls back when unavailable", () => {
+  it("resolves Symbol.asyncDispose dynamically and falls back when unavailable", async () => {
+    expect(getAsyncDisposeSymbol()).toBe(Symbol.asyncDispose);
+
     const customSymbol = Symbol("custom.asyncDispose");
     expect(
       getAsyncDisposeSymbol({
@@ -78,5 +80,19 @@ describe("run() Symbol.asyncDispose support", () => {
     expect(getAsyncDisposeSymbol({} as unknown as typeof Symbol)).toBe(
       Symbol.for("Symbol.asyncDispose"),
     );
+
+    // Late polyfills installed before instance creation are picked up dynamically.
+    let called = 0;
+    const target: Record<PropertyKey, unknown> = {};
+    attachAsyncDispose(
+      target,
+      async () => {
+        called += 1;
+      },
+      { asyncDispose: customSymbol } as unknown as typeof Symbol,
+    );
+    expect(Object.keys(target)).toEqual([]);
+    await (target[customSymbol] as () => Promise<void>)();
+    expect(called).toBe(1);
   });
 });

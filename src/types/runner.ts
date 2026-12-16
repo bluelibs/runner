@@ -136,12 +136,6 @@ export interface IRuntime<V = unknown> extends IHealthReporter {
 
   /** Disposes the runtime and all resources. */
   dispose(options?: RuntimeDisposeOptions): Promise<void>;
-
-  /**
-   * Async disposal hook enabling `await using runtime = await run(app)`.
-   * Delegates to `dispose()`.
-   */
-  [Symbol.asyncDispose](): Promise<void>;
 }
 
 /**

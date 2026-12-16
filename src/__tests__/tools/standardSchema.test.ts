@@ -105,12 +105,20 @@ describe("standardSchema adapter utilities", () => {
     expect(adaptedUndefined.toJSONSchema).toBeUndefined();
   });
 
-  it("fails fast when a Standard Schema validator returns a Promise or thenable", () => {
+  it("fails fast and observes rejections when a Standard Schema validator returns a Promise or thenable", async () => {
     const asyncSchema: StandardSchemaV1<unknown, string> = {
       "~standard": {
         version: 1,
         vendor: "async-vendor",
         validate: async (value) => ({ value: String(value) }),
+      },
+    };
+
+    const rejectingAsyncSchema: StandardSchemaV1<unknown, string> = {
+      "~standard": {
+        version: 1,
+        vendor: "rejecting-async-vendor",
+        validate: () => Promise.reject(new Error("async boom")),
       },
     };
 
@@ -125,13 +133,31 @@ describe("standardSchema adapter utilities", () => {
       },
     };
 
-    for (const schema of [asyncSchema, fnThenableSchema]) {
-      const adapted = toValidationSchemaFromStandard(schema, (message) =>
-        errors.genericError.new({ message }),
-      );
-      expect(() => adapted.parse("hello")).toThrow(
-        /Async Standard Schema validators are not supported/i,
-      );
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      for (const schema of [
+        asyncSchema,
+        rejectingAsyncSchema,
+        fnThenableSchema,
+      ]) {
+        const adapted = toValidationSchemaFromStandard(schema, (message) =>
+          errors.genericError.new({ message }),
+        );
+        expect(() => adapted.parse("hello")).toThrow(
+          /Async Standard Schema validators are not supported/i,
+        );
+      }
+
+      // Yield to let Node's microtask rejection check flush.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
     }
   });
 });

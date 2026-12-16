@@ -1,6 +1,5 @@
 import { r, resources } from "../../node";
 import { createDurableTestRuntime } from "../../durable/test-runtime";
-import { asyncDisposeSymbol } from "../../../runtime/asyncDispose";
 
 describe("createDurableTestRuntime Symbol.asyncDispose support", () => {
   it("disposes the durable test runtime automatically with await using", async () => {
@@ -26,6 +25,6 @@ describe("createDurableTestRuntime Symbol.asyncDispose support", () => {
 
   it("supports direct [Symbol.asyncDispose]() safely even before run()", async () => {
     const test = createDurableTestRuntime();
-    await expect(test[asyncDisposeSymbol]()).resolves.toBeUndefined();
+    await expect(test[Symbol.asyncDispose]()).resolves.toBeUndefined();
   });
 });

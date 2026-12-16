@@ -99,6 +99,9 @@ export function toValidationSchemaFromStandard<T>(
     parse(input: unknown): T {
       const result = standard.validate(input);
       if (isPromiseLike(result)) {
+        // Observe rejections before throwing synchronously so discarded async
+        // validator results do not trigger unhandledRejection in the host.
+        result.then(undefined, () => {});
         throw createError(
           "Async Standard Schema validators are not supported because Runner schema validation is synchronous.",
         );

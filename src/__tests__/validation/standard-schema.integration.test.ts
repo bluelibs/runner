@@ -237,6 +237,19 @@ describe("Standard Schema v1 integration across Runner boundaries", () => {
     });
     await expect(
       runtime.runTask(stdTask, { count: "bad" as never }),
-    ).rejects.toThrow(errors.validationError.id);
+    ).rejects.toMatchObject({ id: errors.validationError.id });
+  });
+
+  it("prefers callable .parse() over ~standard in check() for mixed plain schemas", () => {
+    const mixedSchema = {
+      parse: () => 123,
+      "~standard": {
+        version: 1 as const,
+        vendor: "mixed-test",
+        validate: () => ({ value: "text" }),
+      },
+    };
+
+    expect(check("anything", mixedSchema)).toBe(123);
   });
 });
