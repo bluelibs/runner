@@ -912,7 +912,8 @@ const createUser = r
 - `.inputSchema(...)`, `.resultSchema(...)`, `.configSchema(...)`, `.payloadSchema(...)`, and `.dataSchema(...)` all follow this same parse contract.
 - Decorated class shorthand such as `.inputSchema(UserDto)` or `.configSchema(AppConfig)` requires `@Match.Schema()` metadata.
 - Detailed builder-specific examples belong in the task/resource/event/error chapters; this section focuses on the shared schema contract across all of them.
-- Any schema library is valid if it implements `parse(input)`. Zod works directly and remains a great fit for richer refinement/transforms.
+- External schemas work through either `.parse(input)` (for example Zod or `CheckSchemaLike`) or the zero-dependency **Standard Schema v1** (`"~standard"`) contract (for example Valibot, ArkType, Effect Schema, TypeBox, and Zod v3.24+/v4). Both work across all builder schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`.
+- Standard Schema validation is synchronous: async Standard Schema validators fail fast with a validation error. When Runner adapts a Standard Schema (rather than returning an object that already exposes `.parse()` unchanged), it forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `.toJSONSchema()` when present.
 
 Minimal custom `CheckSchemaLike` example:
 

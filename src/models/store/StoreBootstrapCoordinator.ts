@@ -2,6 +2,7 @@ import {
   IEvent,
   IEventEmissionCallOptions,
   IResource,
+  OverridableElements,
   RegisterableItem,
 } from "../../defs";
 import {
@@ -60,8 +61,10 @@ export class StoreBootstrapCoordinator {
     runtimeResult: RunResult<unknown>,
     options?: {
       debug?: DebugFriendlyConfig;
+      dryRun?: boolean;
       executionContext?: RunResult<unknown>["runOptions"]["executionContext"];
       identity?: IdentityAsyncContext | null;
+      overrides?: readonly OverridableElements[];
     },
   ): ResourceStoreElementType {
     if (this.isInitialized) {
@@ -82,10 +85,21 @@ export class StoreBootstrapCoordinator {
     this.state.registry.clearHookTargetResolutionCache();
     this.state.validator.runSanityChecks();
 
+    this.state.overrideManager.setAllowTestModeDuplicateTargets(
+      !options?.dryRun,
+    );
     const overrideTraversalVisited = new Set<string>();
     for (const resource of this.state.resources.values()) {
       this.state.overrideManager.storeOverridesDeeply(
         resource.resource,
+        overrideTraversalVisited,
+      );
+    }
+
+    if (options?.overrides && options.overrides.length > 0) {
+      this.state.overrideManager.storeOverrideList(
+        rootEntry.resource.id,
+        options.overrides as readonly RegisterableItem[],
         overrideTraversalVisited,
       );
     }
@@ -237,12 +251,16 @@ export class StoreBootstrapCoordinator {
           this.state.resolveRegisteredDefinition(eventDefinition),
         )) as EventManager["hasListeners"],
       intercept: manager.intercept.bind(manager),
+      interceptOwned: manager.interceptOwned.bind(manager),
       setDispatchAdapter: manager.setDispatchAdapter.bind(manager),
       getDispatchListeners: (event) =>
         manager.getDispatchListeners(
           this.state.resolveRegisteredDefinition(event),
         ),
       interceptHook: manager.interceptHook.bind(manager),
+      interceptHookOwned: manager.interceptHookOwned.bind(manager),
+      getInterceptorInspectionSnapshot:
+        manager.getInterceptorInspectionSnapshot.bind(manager),
       executeHookWithInterceptors:
         manager.executeHookWithInterceptors.bind(manager),
       dispose: manager.dispose.bind(manager),

@@ -114,8 +114,8 @@ await runtime.dispose();
   - event -> `.payloadSchema(...)`
   - error -> `.dataSchema(...)`
 - Tasks use `.resultSchema()` for output validation.
-- Schema slots accept: raw Match patterns, compiled Match schemas, decorator-backed classes, or any schema object exposing `parse(...)`.
-- Schema resolution prefers `parse(input)` when present. Otherwise Runner compiles raw Match patterns once and reuses the compiled schema.
+- Schema slots accept: raw Match patterns, compiled Match schemas, decorator-backed classes, Standard Schema v1 (`"~standard"`) schemas (Valibot, ArkType, Effect Schema, TypeBox, Zod v3.24+/v4), or any schema object exposing `parse(...)`.
+- Schema resolution prefers `parse(input)` when present, then Standard Schema v1 (`"~standard"`), then decorated class shorthand, then raw Match patterns compiled once and reused. Standard Schema validation is synchronous (async validators fail fast); when Runner adapts a Standard Schema (rather than keeping a `.parse()` schema unchanged), it forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `toJSONSchema()` when present.
 - Prefer `Match.compile(...)` when you want to reuse a schema value yourself or access `.pattern`, `.parse()`, `.test()`, and `.toJSONSchema()` directly.
 
 ```ts
@@ -151,7 +151,15 @@ Main runtime helpers: `runTask`, `emitEvent`, `getResourceValue`, `getLazyResour
 `runtime.inspect().snapshot()` returns an immutable view of the compiled graph: every definition
 ordered by canonical id, plus the retained ready/shutdown lifecycle waves. After the runtime locks,
 the snapshot is computed once and cached. Runtime interceptors such as `taskRunner.intercept(...)`
-are not definition middleware, so they never appear here.
+are not definition middleware, so they never appear in `snapshot()` or `explain(...)`.
+
+`runtime.inspect().interceptors()` returns an immutable, cached-after-lock view of active runtime
+interceptors installed before lock across `globalTasks` (`taskRunner.intercept` / `middlewareManager.intercept("task")`),
+`globalResources` (`middlewareManager.intercept("resource")`), `perTask` (`task.intercept`),
+`perTaskMiddleware`, `perResourceMiddleware`, `eventEmissions` (`eventManager.intercept`), and
+`hookExecutions` (`eventManager.interceptHook`), including wrapping order, canonical owner resource
+id (when installed through resource dependencies), optional function name, and `filtered` flag for
+`when`-scoped `taskRunner.intercept` hooks.
 
 `runtime.inspect().explain(definitionOrCanonicalId)` explains one definition given a reference or a
 canonical id string, and fails fast with `runtimeInspectionTargetNotFoundError` on unknown targets.
@@ -166,7 +174,7 @@ The returned runtime also exposes: `runOptions`, `mode` (`"dev" | "pre-prod" | "
 
 Important run options:
 
-- `dryRun: true`: validate the graph without running `init()` / `ready()` or starting ingress
+- `dryRun: true`: validate the strict graph without running `init()` / `ready()` or starting ingress (always rejects duplicate override targets, even under `NODE_ENV=test` / `mode: "test"`)
 - `lazy: true`: keep startup-unused resources asleep until `getLazyResourceValue(...)` wakes them, then runs their `ready()` on demand
 - `lifecycleMode: "parallel"`: preserve dependency ordering, but run same-wave lifecycle hooks in parallel
 - `shutdownHooks: true`: install graceful `SIGINT` / `SIGTERM` hooks; signals during bootstrap cancel startup and roll back initialized resources
@@ -175,6 +183,7 @@ Important run options:
 - `errorBoundary: true`: install process-level unhandled error capture and route it through `onUnhandledError`
 - `executionContext: true | { ... }`: enable correlation ids and inherited execution signals, with optional frame tracking and cycle detection
 - `identity: myIdentityContext`: override which registered async context Runner reads for identity-aware framework behavior
+- `overrides: [...]`: apply `r.override(...)` replacements at the root resource without wrapping `app` in a throwaway resource, preserving canonical ids, root `isolate.exports`, and `runtime.value`
 - `mode: "dev" | "pre-prod" | "prod" | "test"`: override environment-based mode detection; existing `RunnerMode` enum members are also accepted
 - `pre-prod` is also detected from `NODE_ENV=pre-prod`; it keeps normal override restrictions. Explicit `mode` does not change `NODE_ENV`.
 
@@ -207,7 +216,7 @@ See [Resources](#resources) for detailed `cooldown()` semantics.
 
 Disposal modes:
 
-- `runtime.dispose()`: normal graceful path above.
+- `runtime.dispose()`: normal graceful path above. `RunResult` also exposes `[Symbol.asyncDispose]()` for `await using runtime = await run(app)` (requires `Symbol.asyncDispose` at runtime and `@types/node` or `ESNext.Disposable` in TypeScript `lib`; install any runtime polyfill before `run(app)`, or use `try/finally` with `await runtime.dispose()`).
 - `runtime.dispose({ force: true })`: skip any graceful phases that have not started yet (cooldown, cooldownWindow, disposing event, drain, abortWindow, drained event) and jump directly to resource `dispose()` in reverse dependency order. Does not preempt lifecycle work already in flight.
 
 Pause and recovery:
@@ -464,7 +473,7 @@ Operational notes:
 - Use `rateLimit` for quotas, `concurrency` for in-flight limits, `circuitBreaker` for fail-fast protection, `cache` for idempotent reads, and `debounce` / `throttle` for burst shaping.
 - `cache`, `debounce`, `throttle` default to `canonicalTaskId + ":" + serialized input` partitioning and fail fast on non-serializable input. `rateLimit` defaults to `canonicalTaskId` (shared quota per task). The `canonicalTaskId` is the full runtime id, so sibling resources with the same local id don't share state by accident.
 - See [Security](#security) for `identityScope` and identity-aware partitioning.
-- `invalidateKeys(...)` is raw by default. Pass `invalidateKeys(key, { identityScope })` when you want Runner to scope the provided base key through the active identity namespace before invalidation.
+- `invalidateKeys(...)` is raw by default (passing an unscoped base key without `{ identityScope }` will not match tenant-prefixed entries). Pass `invalidateKeys(key, { identityScope })` when you want Runner to scope the provided base key through the active identity namespace before invalidation.
 - Cache refs stay raw; build tenant-aware refs through an app helper. See [Security](#security).
 - Refs from `keyBuilder(...)` and refs added through the journal collector accumulate.
 - Middleware tags can enforce config contracts flowing into dependency callbacks, `run(...)`, `.with(...)`, `.config`, and `.extract(...)`.
@@ -499,7 +508,7 @@ Important rules:
 Custom schema notes:
 
 - The supported way to create reusable custom patterns is to compose Match-native helpers into named constants.
-- `CheckSchemaLike<T>`: implement `parse(input): T`, optionally `toJSONSchema()`. Works for schema slots and `check(...)` but is not a nested Match-pattern extension point.
+- `CheckSchemaLike<T>`: implement `parse(input): T`, optionally `toJSONSchema()`. Standard Schema v1 (`"~standard"`) schemas are also accepted directly in schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`. Neither is a nested Match-pattern extension point.
 - In custom schemas, a normal thrown error is the right fit. Use `errors.matchError.new({ path: "$", failures: [...] })` only when you need Match-style failure metadata.
 
 Common helpers: `NonEmptyString`, `Email`, `Integer`, `UUID`, `URL`, `Range({ min?, max?, inclusive?, integer? })`, `Optional(...)`, `OneOf(...)`, `ObjectIncluding(...)`, `MapOf(...)`, `ArrayOf(...)`, `Lazy(...)`, `Where(...)`, `WithMessage(...)`.
@@ -566,11 +575,12 @@ Important rules:
 
 ## Testing
 
-- In unit tests, build the smallest root resource that expresses the contract you care about.
-- Run it with `await run(app)`. Assert through `runTask`, `emitEvent`, `getResourceValue`, or `getResourceConfig`.
-- `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids.
-- Duplicate override targets are allowed only in resolved `test` mode.
+- In unit tests, build the smallest root resource that expresses the contract you care about, or run your real `app` with `await using runtime = await run(app, { overrides: [...] })` (requires `Symbol.asyncDispose` at runtime and `@types/node` or `ESNext.Disposable` types; install any runtime polyfill before `run(app)`, or use `try/finally` + `await runtime.dispose()`).
+- Assert through `runTask`, `emitEvent`, `getResourceValue`, or `getResourceConfig`. `await using` disposes the runtime automatically on exit or throw.
+- `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids. Pass overrides via `run(app, { overrides: [...] })` or `.overrides([...])`.
+- Duplicate override targets are allowed only in non-`dryRun` resolved `test` mode.
   The outermost declaring resource wins, and same-resource duplicates use the last declaration.
+- Validate the strict production graph in tests with `await using _ = await run(app, { dryRun: true })` (`dryRun` always rejects duplicate override targets, even under `NODE_ENV=test` / `mode: "test"`).
 
 ## Composition Boundaries
 
@@ -621,10 +631,10 @@ Overrides:
 
 - Use `r.override(base, fn)` when you need to replace behavior while preserving the original id.
 - For resources only, `r.override(resource, { context, init, ready, cooldown, dispose })` also supported. Object-form inherits unspecified hooks from base and may add new stages.
-- `.overrides([...])` applies override definitions during bootstrap.
+- `.overrides([...])` and `run(app, { overrides: [...] })` apply override definitions during bootstrap. `run(app, { overrides })` declares overrides at the root resource after `app.overrides([...])`, keeping canonical ids and root `isolate.exports` unchanged.
 - Override direction is downstream-only: declare overrides from the resource that owns the target subtree or from one of its ancestors. Child resources cannot replace parent-owned or sibling-owned definitions.
 - Override targets must already exist in the graph.
-- Outside `test` mode, duplicate override targets fail fast. In `test`, the outermost declaring resource wins and same-resource duplicates use the last declaration.
+- Outside `test` mode (and always when `dryRun: true`), duplicate override targets fail fast. In non-`dryRun` `test` mode, the outermost declaring resource wins and same-resource duplicates use the last declaration.
 
 ## Tags and Scheduling
 
@@ -789,19 +799,19 @@ Identity-aware middleware (`cache`, `rateLimit`, `debounce`, `throttle`, `concur
 
 | Scope                                           | Behavior                                                                         |
 | ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| _(omit)_                                        | Default tenant scope. Cross-tenant sharing only when no identity context exists. |
+| _(omit)_                                        | Opportunistic tenant scope: partitions as `<tenantId>:...` when identity exists; falls back to the shared unscoped bucket when absent (fails open). |
 | `{ tenant: false }`                             | Disable identity-based partitioning; shared keyspace.                            |
 | `{ tenant: true }`                              | Require `tenantId`; partition as `<tenantId>:...`                                |
 | `{ tenant: true, user: true }`                  | Require `tenantId` + `userId`; partition as `<tenantId>:<userId>:...`            |
 | `{ required: false, tenant: true }`             | Optional `<tenantId>:...` partitioning.                                          |
 | `{ required: false, tenant: true, user: true }` | Optional `<tenantId>:<userId>:...` partitioning.                                 |
 
-When `identityScope` object is present with `tenant: true`, `required` defaults to `true`. Missing required identity fields fail fast with `identityContextRequiredError`.
+When `identityScope` object is present with `tenant: true`, `required` defaults to `true`. Missing required identity fields fail fast with `identityContextRequiredError`. For fail-closed multi-tenant enforcement across a subtree, declare `subtree({ middleware: { identityScope: { tenant: true } } })` (and/or a task gate via `subtree({ tasks: { identity: {} } })`).
 
 If your SaaS only has users and no real tenant model, provide a constant tenant such as `tenantId: "app"` at ingress and use `{ tenant: true, user: true }` for per-user buckets.
 
 Cache refs stay raw. For tenant-aware or user-aware invalidation, build refs through an app helper such as `CacheRefs.getTenantId()` so `keyBuilder` and `invalidateRefs(...)` share the exact same ref format.
-Cache key invalidation is raw by default. If `identityScope` prefixes stored keys, either pass the full scoped key yourself, for example `acme:profile`, or opt into helper scoping with `cache.invalidateKeys("profile", { identityScope: { tenant: true } })`.
+Cache key invalidation is raw by default: calling `cache.invalidateKeys("profile")` without `{ identityScope }` does not auto-prefix the active tenant and silently leaves tenant-scoped entries untouched. Either pass the full scoped key yourself, for example `acme:profile`, or opt into helper scoping with `cache.invalidateKeys("profile", { identityScope: { tenant: true } })`.
 
 Task identity gates (separate from middleware partitioning):
 

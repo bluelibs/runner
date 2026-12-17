@@ -1,6 +1,7 @@
 import { IResource, IResourceWithConfig } from "./defs";
 import { globalEvents } from "./globals/globalEvents";
 import { RunResult } from "./models/RunResult";
+import type { WithAsyncDispose } from "./runtime/asyncDispose";
 import { ResolvedRunOptions, RunOptions } from "./types/runner";
 import { getPlatform } from "./platform";
 import {
@@ -44,7 +45,7 @@ export async function run<C, V extends Promise<any>>(
     | IResource<void, V, any, any> // For void configs
     | IResource<{ [K in any]?: any }, V, any, any>, // For optional config
   options?: RunOptions,
-): Promise<RunResult<V extends Promise<infer U> ? U : V>> {
+): Promise<RunResult<V extends Promise<infer U> ? U : V> & WithAsyncDispose> {
   await getPlatform().init();
   const normalizedOptions = normalizeRunOptions(options);
   assertExecutionContextSupport(normalizedOptions.executionContext);
@@ -119,8 +120,10 @@ export async function run<C, V extends Promise<any>>(
     shutdownController.assertNotAborted();
     store.initializeStore(resource, config, runtimeResult, {
       debug: normalizedOptions.debug,
+      dryRun: normalizedOptions.dryRun,
       executionContext: normalizedOptions.executionContext,
       identity: normalizedOptions.identity,
+      overrides: normalizedOptions.overrides,
     });
     throwIfShutdownRequested("store initialization");
 
@@ -134,7 +137,8 @@ export async function run<C, V extends Promise<any>>(
       await runLogger.debug("Dry run mode. Skipping initialization...");
       runtimeResult.setValue(store.root.value);
       shutdownController.bootstrap.markCompleted(true);
-      return runtimeResult as RunResult<V extends Promise<infer U> ? U : V>;
+      return runtimeResult as RunResult<V extends Promise<infer U> ? U : V> &
+        WithAsyncDispose;
     }
 
     await runLogger.debug("Events stored. Attaching listeners...");
@@ -198,7 +202,8 @@ export async function run<C, V extends Promise<any>>(
     registerActiveRunResult(runtimeResult);
     shutdownController.bootstrap.markCompleted(true);
 
-    return runtimeResult;
+    return runtimeResult as RunResult<V extends Promise<infer U> ? U : V> &
+      WithAsyncDispose;
   } catch (err) {
     if (shutdownController.bootstrap.wasShutdownRequested) {
       await shutdownController.disposeWithShutdownLifecycle();

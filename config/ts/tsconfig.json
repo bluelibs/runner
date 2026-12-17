@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2020",
     "module": "commonjs",
-    "lib": ["ES2020", "DOM", "ESNext.Decorators"],
+    "lib": ["ES2020", "DOM", "ESNext.Decorators", "ESNext.Disposable"],
     "moduleResolution": "Bundler",
     "sourceMap": true,
     "noImplicitAny": true,

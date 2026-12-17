@@ -1042,15 +1042,16 @@ Common pitfalls:
 2. **Registering both base and override in `.register([...])`** — keep base in `register`, put replacement in `.overrides([...])`.
 3. **Override target not in the graph** — ensure the base is registered first. For a separate instance, use a different id or `.fork("new-id")`.
 4. **Passing raw definitions to `.overrides([...])`** — wrap with `r.override(base, fn)` first.
-5. **Overriding the root app in tests** — prefer a wrapper resource:
+5. **Overriding dependencies on the root app in tests** — pass `overrides` directly to `run(app, { overrides: [...] })` instead of creating a wrapper resource, so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production:
 
 ```typescript
-r.resource("test")
-  .register([app])
-  .overrides([
+// `await using` requires ambient disposable types (`@types/node` or `ESNext.Disposable` in `tsconfig.json`).
+// Otherwise use `const runtime = await run(app, { overrides: [...] })` with `try { ... } finally { await runtime.dispose(); }`.
+await using runtime = await run(app, {
+  overrides: [
     /* mocks */
-  ])
-  .build();
+  ],
+});
 ```
 
 If multiple overrides target the same id, Runner rejects the graph with a duplicate-target override error outside `test` mode. In `test` mode, duplicates are allowed so a wrapper harness can replace a deeper mock, and the outermost declaring resource wins. Overriding something not registered still throws, with a remediation hint.
@@ -3659,7 +3660,7 @@ Pass as the second argument to `run(app, options)`.
 | `signal`           | `AbortSignal`                                   | Outer runtime shutdown trigger. Aborting it cancels bootstrap before readiness or starts graceful disposal after readiness, and stays separate from `context.signal`. |
 | `dispose`          | `object`                                        | Configure shutdown budgets: `totalBudgetMs`, `drainingBudgetMs`, `abortWindowMs`, and `cooldownWindowMs`. |
 | `onUnhandledError` | `(info) => void \| Promise<void>`               | Custom handler for unhandled errors caught by Runner. |
-| `dryRun`           | `boolean`                                       | Validate the graph without running resource lifecycle. |
+| `dryRun`           | `boolean`                                       | Validate the strict graph without running resource lifecycle (always rejects duplicate override targets, even in `test` mode). |
 | `lazy`             | `boolean`                                       | Skip startup-unused resources until `getLazyResourceValue(...)` wakes them. |
 | `lifecycleMode`    | `"sequential" \| "parallel"`                    | Control startup and disposal scheduling strategy. |
 | `executionContext` | `boolean \| ExecutionContextOptions`            | Enable correlation ids, execution frames, and inherited execution signals. |
@@ -3970,6 +3971,14 @@ process.on("SIGTERM", async () => {
   await dispose();
   process.exit(0);
 });
+```
+
+`RunResult` also attaches `[Symbol.asyncDispose]()` dynamically when the runtime is created, so tests and short-lived scripts can bind disposal to lexical scope with `await using` (requires `@types/node` or `ESNext.Disposable` in TypeScript `lib`; otherwise use `try { ... } finally { await runtime.dispose(); }`). On runtimes without a native `Symbol.asyncDispose`, install any custom polyfill before calling `run(app)`.
+
+```typescript
+await using runtime = await run(app);
+await runtime.runTask(createUser, { email: "ada@example.com" });
+// runtime.dispose() runs automatically when this block exits, even on throw.
 ```
 
 ### Disposal Lifecycle Events
@@ -5902,7 +5911,8 @@ const createUser = r
 - `.inputSchema(...)`, `.resultSchema(...)`, `.configSchema(...)`, `.payloadSchema(...)`, and `.dataSchema(...)` all follow this same parse contract.
 - Decorated class shorthand such as `.inputSchema(UserDto)` or `.configSchema(AppConfig)` requires `@Match.Schema()` metadata.
 - Detailed builder-specific examples belong in the task/resource/event/error chapters; this section focuses on the shared schema contract across all of them.
-- Any schema library is valid if it implements `parse(input)`. Zod works directly and remains a great fit for richer refinement/transforms.
+- External schemas work through either `.parse(input)` (for example Zod or `CheckSchemaLike`) or the zero-dependency **Standard Schema v1** (`"~standard"`) contract (for example Valibot, ArkType, Effect Schema, TypeBox, and Zod v3.24+/v4). Both work across all builder schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`.
+- Standard Schema validation is synchronous: async Standard Schema validators fail fast with a validation error. When Runner adapts a Standard Schema (rather than returning an object that already exposes `.parse()` unchanged), it forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `.toJSONSchema()` when present.
 
 Minimal custom `CheckSchemaLike` example:
 
@@ -6160,7 +6170,7 @@ This is the "partition state" part of the story. It affects middleware-managed b
 - Use `identity.provide({ tenantId }, fn)` at HTTP, RPC, queue, or job ingress.
 - Use `identity.require()` or `identity.use()` when running without an identity would be a correctness bug.
 - `identity.require()` does not validate optional fields such as `userId` or `roles` on the built-in identity context. Prefer `middleware.task.identityChecker` or `subtree({ tasks: { identity: ... } })` when access rules depend on the active user, or use a custom identity context when you want those fields required as part of the identity contract itself.
-- Omit `identityScope` to use the default tenant-aware behavior without requiring identity to exist.
+- Omit `identityScope` to use the default opportunistic tenant partitioning: keys are prefixed with `<tenantId>:` when identity exists, and fall back to the shared unscoped keyspace (fail open) when identity is absent. For fail-closed multi-tenant isolation, configure `{ tenant: true }` or enforce it at the subtree boundary with `subtree({ middleware: { identityScope: { tenant: true } } })`.
 - Use `identityScope: { tenant: false }` when middleware state should stay global across all identities, even if tenant context exists.
 - Use `identityScope: { tenant: true }` when middleware correctness depends on `tenantId` being present and tenant-only partitioning is enough.
 - Use `identityScope: { tenant: true, user: true }` when middleware correctness depends on both `tenantId` and `userId`, and you want strict per-user isolation as `<tenantId>:<userId>:...`.
@@ -6170,7 +6180,7 @@ This is the "partition state" part of the story. It affects middleware-managed b
 - `tenantId` must be a non-empty string, cannot contain `:`, and cannot be `__global__` because identity-aware middleware reserves those for internal namespace partitioning.
 - When user-aware identity scope is enabled, `userId` must also be a non-empty string and cannot contain `:`.
 - When roles are present on the identity payload, they must be a string array with no empty entries.
-- Cache key invalidation is raw by default. You may either pass the fully scoped key yourself or opt into helper scoping with `cache.invalidateKeys(key, { identityScope })`.
+- Cache key invalidation is raw by default: calling `cache.invalidateKeys(baseKey)` without `{ identityScope }` does not auto-prefix the active tenant and will silently miss tenant-scoped entries. Either pass the fully scoped key yourself or opt into helper scoping with `cache.invalidateKeys(key, { identityScope })`.
 - Cache refs stay raw. If invalidation should respect tenant or user boundaries, build refs through an app helper such as `CacheRefs.getTenantId()` so `keyBuilder` and `invalidateRefs(...)` share the exact same tenant-aware ref format.
 
 Quick choice guide:
@@ -6685,9 +6695,11 @@ const runtime = await run(app);
 
 const graph = runtime.inspect().snapshot();
 const explanation = runtime.inspect().explain(greet);
+const interceptors = runtime.inspect().interceptors();
 
 console.log(graph.definitions.length);
 console.log(explanation.canonicalId);
+console.log(interceptors.globalTasks.length);
 
 await runtime.dispose();
 ```
@@ -6702,9 +6714,14 @@ with a typed Runner error.
 
 The first snapshot taken after the Store locks is cached and remains stable through disposal.
 Lifecycle waves therefore describe resources initialized when that snapshot was created: sleeping
-lazy resources are absent, and dry-run runtimes have no lifecycle waves. Middleware interceptors
-installed through `taskRunner`, `eventManager`, or `middlewareManager` are not definition
-middleware and are not listed. Override inspection reports the preserved base identity and winning
+lazy resources are absent, and dry-run runtimes have no lifecycle waves. Runtime interceptors
+installed through `task.intercept`, `taskRunner.intercept`, `eventManager.intercept` /
+`interceptHook`, or `middlewareManager.intercept` / `interceptMiddleware` are not definition
+middleware and stay out of `snapshot()` and `explain(...)`; use `runtime.inspect().interceptors()`
+for an operator-visible, deeply frozen view of all installed runtime interceptors (`globalTasks`,
+`globalResources`, `perTask`, `perTaskMiddleware`, `perResourceMiddleware`, `eventEmissions`, and
+`hookExecutions`), including wrapping order, canonical installing resource id, optional function
+name, and whether a `taskRunner.intercept` uses a `when` filter. Override inspection reports the preserved base identity and winning
 declaring resource; it does not attempt to diff implementation functions. `IRuntime` stays the
 minimal structural runtime contract, while `IInspectableRuntime` adds `inspect()` for code that
 needs to name this capability explicitly.
@@ -7033,10 +7050,12 @@ When multiple overrides target the same definition in resolved `test` mode, the 
 
 ### Full Integration Testing (Full Pipeline)
 
-Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring.
+Use `run()` against the full app graph when you want the real middleware, hooks, validation, lifecycle, and dependency wiring. Pass `overrides` directly to `run(app, { overrides: [...] })` so canonical ids (`app.*`), root `isolate.exports`, and `runtime.value` match production, and use `await using` so disposal always runs even when an assertion fails (requires `@types/node` or `ESNext.Disposable` in `tsconfig.json`; otherwise use `try { ... } finally { await runtime.dispose(); }`).
 
 ```typescript
 import { run, r } from "@bluelibs/runner";
+import { app, realDb, realMailer, registerUser } from "./app";
+import { InMemoryDatabase } from "./test-helpers";
 
 describe("User registration flow", () => {
   it("creates a user, sends email, and tracks analytics", async () => {
@@ -7045,30 +7064,21 @@ describe("User registration flow", () => {
       send: jest.fn().mockResolvedValue(true),
     }));
 
-    const testApp = r
-      .resource("testApp")
-      .register([...productionComponents])
-      .overrides([mockDb, mockMailer])
-      .build();
-
-    const { runTask, getResourceValue, dispose } = await run(testApp, {
+    await using runtime = await run(app, {
       mode: "test",
       logs: { printThreshold: null },
+      overrides: [mockDb, mockMailer],
     });
 
-    try {
-      const user = await runTask(registerUser, {
-        name: "Charlie",
-        email: "charlie@test.com",
-      });
+    const user = await runtime.runTask(registerUser, {
+      name: "Charlie",
+      email: "charlie@test.com",
+    });
 
-      expect(user.id).toBeDefined();
+    expect(user.id).toBeDefined();
 
-      const mailer = getResourceValue(realMailer);
-      expect(mailer.send).toHaveBeenCalled();
-    } finally {
-      await dispose();
-    }
+    const mailer = runtime.getResourceValue(realMailer);
+    expect(mailer.send).toHaveBeenCalled();
   });
 });
 ```
@@ -7076,12 +7086,14 @@ describe("User registration flow", () => {
 Important override rules:
 
 - `r.override(base, fn)` creates a replacement definition
-- `.overrides([...])` accepts override definitions only
-- duplicate override targets are allowed only in resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
+- `.overrides([...])` and `run(app, { overrides: [...] })` accept override definitions only
+- `run(app, { overrides: [...] })` applies overrides at the root resource after `app.overrides([...])`, preserving canonical ids and root isolation
+- duplicate override targets are allowed only in non-`dryRun` resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
 - in `test` mode, ancestor/descendant conflicts resolve to the outermost declaring resource
-- in `test` mode, same-resource duplicates resolve to the last declaration
+- in `test` mode, same-resource duplicates resolve to the last declaration (so `run(app, { overrides })` overrides `app.overrides([...])`)
 - unrelated duplicate override sources still fail fast, even in `test` mode
-- duplicate override targets fail fast outside `test` mode
+- duplicate override targets fail fast outside `test` mode and whenever `dryRun: true`
+- validate your strict production graph in tests with `await using _ = await run(app, { dryRun: true })` so accidental duplicate overrides in `app` cannot hide behind `NODE_ENV=test`
 - do not place both base and override in `.register([...])`
 
 ### Capturing Execution Context in Integration Tests

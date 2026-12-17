@@ -1,6 +1,6 @@
-import { defineResource, defineTask } from "../../define";
+import { defineOverride, defineResource, defineTask } from "../../define";
 import { run } from "../../run";
-import { genericError } from "../../errors";
+import { genericError, overrideDuplicateTargetError } from "../../errors";
 
 /**
  * Dry-run behaviour tests
@@ -120,5 +120,61 @@ describe("run (dry-run)", () => {
     });
 
     await expect(run(app)).rejects.toThrow(/Dependency .*missing-dep/);
+  });
+
+  it("f) enforces strict duplicate-override validation in dryRun even under test mode", async () => {
+    const compute = defineTask({
+      id: "dry-run-compute",
+      run: async () => "base",
+    });
+
+    const singleOverrideApp = defineResource({
+      id: "dry-run-single-override-app",
+      register: [compute],
+      overrides: [defineOverride(compute, async () => "single")],
+    });
+    const drySingle = await run(singleOverrideApp, {
+      dryRun: true,
+      mode: "test",
+    });
+    expect(
+      drySingle.inspect().explain(compute).override?.declaredByResourceId,
+    ).toBe("dry-run-single-override-app");
+    await drySingle.dispose();
+
+    const child = defineResource({
+      id: "dry-run-child",
+      register: [compute],
+      overrides: [defineOverride(compute, async () => "child")],
+    });
+    const duplicateAncestorApp = defineResource({
+      id: "dry-run-duplicate-ancestor-app",
+      register: [child],
+      overrides: [defineOverride(compute, async () => "parent")],
+    });
+
+    // Normal test-mode execution permits layered overrides.
+    const normalTestRuntime = await run(duplicateAncestorApp, {
+      mode: "test",
+    });
+    expect(await normalTestRuntime.runTask(compute)).toBe("parent");
+    await normalTestRuntime.dispose();
+
+    // dryRun acts as a strict preflight even under NODE_ENV=test / mode: "test".
+    await expect(
+      run(duplicateAncestorApp, { dryRun: true }),
+    ).rejects.toMatchObject({ id: overrideDuplicateTargetError.id });
+    await expect(
+      run(duplicateAncestorApp, { dryRun: true, mode: "test" }),
+    ).rejects.toMatchObject({ id: overrideDuplicateTargetError.id });
+
+    // Same-resource duplicates and run(..., { overrides }) duplicates also fail fast in dryRun.
+    await expect(
+      run(singleOverrideApp, {
+        dryRun: true,
+        mode: "test",
+        overrides: [defineOverride(compute, async () => "duplicate")],
+      }),
+    ).rejects.toMatchObject({ id: overrideDuplicateTargetError.id });
   });
 });

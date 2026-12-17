@@ -42,8 +42,10 @@ For fluent APIs, also follow [builders/AGENTS.md](builders/AGENTS.md).
 - Async-context values use a private key per definition. Public IDs remain
   available for registration and transport.
 - [normalizeValidationSchema.ts](normalizeValidationSchema.ts) accepts parse-based
-  schemas, Match patterns, and decorated class shorthand. Class shorthand requires
-  schema metadata; parsers can transform values, so retain their returned values.
+  schemas, Standard Schema v1 (`"~standard"`), Match patterns, and decorated class
+  shorthand (`defineError.ts` applies the same precedence for error `dataSchema`).
+  Class shorthand requires schema metadata; parsers can transform values, so
+  retain their returned values.
 - Tag target restrictions are checked at definition time. Runtime and type-level
   constraints must agree when changing allowed targets or attachments.
 - Resource forks require leaf definitions; explicit child registration blocks
