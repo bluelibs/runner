@@ -465,7 +465,7 @@ Operational notes:
 - Use `rateLimit` for quotas, `concurrency` for in-flight limits, `circuitBreaker` for fail-fast protection, `cache` for idempotent reads, and `debounce` / `throttle` for burst shaping.
 - `cache`, `debounce`, `throttle` default to `canonicalTaskId + ":" + serialized input` partitioning and fail fast on non-serializable input. `rateLimit` defaults to `canonicalTaskId` (shared quota per task). The `canonicalTaskId` is the full runtime id, so sibling resources with the same local id don't share state by accident.
 - See [Security](#security) for `identityScope` and identity-aware partitioning.
-- `invalidateKeys(...)` is raw by default. Pass `invalidateKeys(key, { identityScope })` when you want Runner to scope the provided base key through the active identity namespace before invalidation.
+- `invalidateKeys(...)` is raw by default (passing an unscoped base key without `{ identityScope }` will not match tenant-prefixed entries). Pass `invalidateKeys(key, { identityScope })` when you want Runner to scope the provided base key through the active identity namespace before invalidation.
 - Cache refs stay raw; build tenant-aware refs through an app helper. See [Security](#security).
 - Refs from `keyBuilder(...)` and refs added through the journal collector accumulate.
 - Middleware tags can enforce config contracts flowing into dependency callbacks, `run(...)`, `.with(...)`, `.config`, and `.extract(...)`.
@@ -572,6 +572,7 @@ Important rules:
 - `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids. Pass overrides via `run(app, { overrides: [...] })` or `.overrides([...])`.
 - Duplicate override targets are allowed only in resolved `test` mode.
   The outermost declaring resource wins, and same-resource duplicates use the last declaration.
+- Validate the strict production graph in tests with `await using _ = await run(app, { dryRun: true, mode: "prod" })` so accidental duplicate overrides in `app` cannot hide behind `test` mode.
 
 ## Composition Boundaries
 
@@ -790,19 +791,19 @@ Identity-aware middleware (`cache`, `rateLimit`, `debounce`, `throttle`, `concur
 
 | Scope                                           | Behavior                                                                         |
 | ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| _(omit)_                                        | Default tenant scope. Cross-tenant sharing only when no identity context exists. |
+| _(omit)_                                        | Opportunistic tenant scope: partitions as `<tenantId>:...` when identity exists; falls back to the shared unscoped bucket when absent (fails open). |
 | `{ tenant: false }`                             | Disable identity-based partitioning; shared keyspace.                            |
 | `{ tenant: true }`                              | Require `tenantId`; partition as `<tenantId>:...`                                |
 | `{ tenant: true, user: true }`                  | Require `tenantId` + `userId`; partition as `<tenantId>:<userId>:...`            |
 | `{ required: false, tenant: true }`             | Optional `<tenantId>:...` partitioning.                                          |
 | `{ required: false, tenant: true, user: true }` | Optional `<tenantId>:<userId>:...` partitioning.                                 |
 
-When `identityScope` object is present with `tenant: true`, `required` defaults to `true`. Missing required identity fields fail fast with `identityContextRequiredError`.
+When `identityScope` object is present with `tenant: true`, `required` defaults to `true`. Missing required identity fields fail fast with `identityContextRequiredError`. For fail-closed multi-tenant enforcement across a subtree, declare `subtree({ middleware: { identityScope: { tenant: true } } })` (and/or a task gate via `subtree({ tasks: { identity: {} } })`).
 
 If your SaaS only has users and no real tenant model, provide a constant tenant such as `tenantId: "app"` at ingress and use `{ tenant: true, user: true }` for per-user buckets.
 
 Cache refs stay raw. For tenant-aware or user-aware invalidation, build refs through an app helper such as `CacheRefs.getTenantId()` so `keyBuilder` and `invalidateRefs(...)` share the exact same ref format.
-Cache key invalidation is raw by default. If `identityScope` prefixes stored keys, either pass the full scoped key yourself, for example `acme:profile`, or opt into helper scoping with `cache.invalidateKeys("profile", { identityScope: { tenant: true } })`.
+Cache key invalidation is raw by default: calling `cache.invalidateKeys("profile")` without `{ identityScope }` does not auto-prefix the active tenant and silently leaves tenant-scoped entries untouched. Either pass the full scoped key yourself, for example `acme:profile`, or opt into helper scoping with `cache.invalidateKeys("profile", { identityScope: { tenant: true } })`.
 
 Task identity gates (separate from middleware partitioning):
 

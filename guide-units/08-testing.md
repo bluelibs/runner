@@ -151,6 +151,7 @@ Important override rules:
 - in `test` mode, same-resource duplicates resolve to the last declaration (so `run(app, { overrides })` overrides `app.overrides([...])`)
 - unrelated duplicate override sources still fail fast, even in `test` mode
 - duplicate override targets fail fast outside `test` mode
+- validate your real production graph in tests with `await using _ = await run(app, { dryRun: true, mode: "prod" })` so accidental duplicate overrides in `app` cannot pass under `NODE_ENV=test` and fail in production
 - do not place both base and override in `.register([...])`
 
 ### Capturing Execution Context in Integration Tests

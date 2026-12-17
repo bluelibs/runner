@@ -52,7 +52,6 @@ export class UserService {
 @Module({
   imports: [TypeOrmModule.forFeature([User])],
   providers: [UserService, MailerService],
-  controllers: [UserController],
 })
 export class UserModule {}
 ```
@@ -204,7 +203,7 @@ describe("createUser (integration)", () => {
 | **Scope**       | Web framework (HTTP-centric)                 | Application toolkit (any TypeScript app)                               |
 | **Middleware**  | Guards, interceptors, pipes (HTTP lifecycle) | Composable, type-safe, with journal introspection                      |
 | **Concurrency** | Bring your own                               | Built-in Semaphore and Queue primitives                                |
-| **Bundle Size** | Large (full framework)                       | Tree-shakable (import what you use)                                    |
+| **Bundle Size** | Large (full framework)                       | Split entrypoints (portable core, Node-only extras, optional decorators) |
 
 > **TL;DR:** NestJS gives you a structured web framework with conventions. Runner gives you a composable toolkit with **production-ready reliability built in** -- you bring the structure that fits your app.
 

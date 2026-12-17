@@ -6170,7 +6170,7 @@ This is the "partition state" part of the story. It affects middleware-managed b
 - Use `identity.provide({ tenantId }, fn)` at HTTP, RPC, queue, or job ingress.
 - Use `identity.require()` or `identity.use()` when running without an identity would be a correctness bug.
 - `identity.require()` does not validate optional fields such as `userId` or `roles` on the built-in identity context. Prefer `middleware.task.identityChecker` or `subtree({ tasks: { identity: ... } })` when access rules depend on the active user, or use a custom identity context when you want those fields required as part of the identity contract itself.
-- Omit `identityScope` to use the default tenant-aware behavior without requiring identity to exist.
+- Omit `identityScope` to use the default opportunistic tenant partitioning: keys are prefixed with `<tenantId>:` when identity exists, and fall back to the shared unscoped keyspace (fail open) when identity is absent. For fail-closed multi-tenant isolation, configure `{ tenant: true }` or enforce it at the subtree boundary with `subtree({ middleware: { identityScope: { tenant: true } } })`.
 - Use `identityScope: { tenant: false }` when middleware state should stay global across all identities, even if tenant context exists.
 - Use `identityScope: { tenant: true }` when middleware correctness depends on `tenantId` being present and tenant-only partitioning is enough.
 - Use `identityScope: { tenant: true, user: true }` when middleware correctness depends on both `tenantId` and `userId`, and you want strict per-user isolation as `<tenantId>:<userId>:...`.
@@ -6180,7 +6180,7 @@ This is the "partition state" part of the story. It affects middleware-managed b
 - `tenantId` must be a non-empty string, cannot contain `:`, and cannot be `__global__` because identity-aware middleware reserves those for internal namespace partitioning.
 - When user-aware identity scope is enabled, `userId` must also be a non-empty string and cannot contain `:`.
 - When roles are present on the identity payload, they must be a string array with no empty entries.
-- Cache key invalidation is raw by default. You may either pass the fully scoped key yourself or opt into helper scoping with `cache.invalidateKeys(key, { identityScope })`.
+- Cache key invalidation is raw by default: calling `cache.invalidateKeys(baseKey)` without `{ identityScope }` does not auto-prefix the active tenant and will silently miss tenant-scoped entries. Either pass the fully scoped key yourself or opt into helper scoping with `cache.invalidateKeys(key, { identityScope })`.
 - Cache refs stay raw. If invalidation should respect tenant or user boundaries, build refs through an app helper such as `CacheRefs.getTenantId()` so `keyBuilder` and `invalidateRefs(...)` share the exact same tenant-aware ref format.
 
 Quick choice guide:
@@ -7086,6 +7086,7 @@ Important override rules:
 - in `test` mode, same-resource duplicates resolve to the last declaration (so `run(app, { overrides })` overrides `app.overrides([...])`)
 - unrelated duplicate override sources still fail fast, even in `test` mode
 - duplicate override targets fail fast outside `test` mode
+- validate your real production graph in tests with `await using _ = await run(app, { dryRun: true, mode: "prod" })` so accidental duplicate overrides in `app` cannot pass under `NODE_ENV=test` and fail in production
 - do not place both base and override in `.register([...])`
 
 ### Capturing Execution Context in Integration Tests
