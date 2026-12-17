@@ -151,7 +151,15 @@ Main runtime helpers: `runTask`, `emitEvent`, `getResourceValue`, `getLazyResour
 `runtime.inspect().snapshot()` returns an immutable view of the compiled graph: every definition
 ordered by canonical id, plus the retained ready/shutdown lifecycle waves. After the runtime locks,
 the snapshot is computed once and cached. Runtime interceptors such as `taskRunner.intercept(...)`
-are not definition middleware, so they never appear here.
+are not definition middleware, so they never appear in `snapshot()` or `explain(...)`.
+
+`runtime.inspect().interceptors()` returns an immutable, cached-after-lock view of active runtime
+interceptors installed before lock across `globalTasks` (`taskRunner.intercept` / `middlewareManager.intercept("task")`),
+`globalResources` (`middlewareManager.intercept("resource")`), `perTask` (`task.intercept`),
+`perTaskMiddleware`, `perResourceMiddleware`, `eventEmissions` (`eventManager.intercept`), and
+`hookExecutions` (`eventManager.interceptHook`), including wrapping order, canonical owner resource
+id (when installed through resource dependencies), optional function name, and `filtered` flag for
+`when`-scoped `taskRunner.intercept` hooks.
 
 `runtime.inspect().explain(definitionOrCanonicalId)` explains one definition given a reference or a
 canonical id string, and fails fast with `runtimeInspectionTargetNotFoundError` on unknown targets.

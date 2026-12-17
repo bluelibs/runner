@@ -159,6 +159,10 @@ export class Store {
     return this.middlewareManager;
   }
 
+  public getEventManager(): EventManager {
+    return this.eventManager;
+  }
+
   public getLifecycleAdmissionController(): LifecycleAdmissionController {
     return this.admission;
   }

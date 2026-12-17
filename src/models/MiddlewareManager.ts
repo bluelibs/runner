@@ -8,7 +8,11 @@ import { Store } from "./store/Store";
 import { ITaskMiddleware, IResourceMiddleware } from "../defs";
 import { isResourceMiddleware, isTaskMiddleware } from "../define";
 import { InterceptorRegistry } from "./middleware/InterceptorRegistry";
-import type { InterceptorOwnerSnapshot } from "./middleware/InterceptorRegistry";
+import type {
+  GlobalTaskInterceptorMetadata,
+  InterceptorOwnerSnapshot,
+  MiddlewareInterceptorInspectionSnapshot,
+} from "./middleware/InterceptorRegistry";
 import { MiddlewareResolver } from "./middleware/MiddlewareResolver";
 import { TaskMiddlewareComposer } from "./middleware/TaskMiddlewareComposer";
 import { ResourceMiddlewareComposer } from "./middleware/ResourceMiddlewareComposer";
@@ -102,12 +106,13 @@ export class MiddlewareManager {
 
   /**
    * @internal
-   * Same behavior as intercept(), but records owner metadata for tooling.
+   * Same behavior as intercept(), but records owner and source metadata for tooling.
    */
   interceptOwned(
     kind: "task",
     interceptor: TaskMiddlewareInterceptor,
     ownerResourceId?: string,
+    metadata?: GlobalTaskInterceptorMetadata,
   ): void;
   interceptOwned(
     kind: "resource",
@@ -118,11 +123,13 @@ export class MiddlewareManager {
     kind: "task" | "resource",
     interceptor: TaskMiddlewareInterceptor | ResourceMiddlewareInterceptor,
     ownerResourceId?: string,
+    metadata?: GlobalTaskInterceptorMetadata,
   ): void {
     if (kind === "task") {
       this.interceptorRegistry.addGlobalTaskInterceptor(
         interceptor as TaskMiddlewareInterceptor,
         ownerResourceId,
+        metadata,
       );
     } else {
       this.interceptorRegistry.addGlobalResourceInterceptor(
@@ -192,16 +199,22 @@ export class MiddlewareManager {
     ownerResourceId?: string,
   ): void {
     if (isTaskMiddleware(middleware)) {
+      const canonicalMiddlewareId =
+        this.store.lookup.tryCanonicalId(middleware) ?? middleware.id;
       this.interceptorRegistry.addTaskMiddlewareInterceptor(
         middleware.id,
         interceptor as TaskMiddlewareInterceptor,
         ownerResourceId,
+        canonicalMiddlewareId,
       );
     } else if (isResourceMiddleware(middleware)) {
+      const canonicalMiddlewareId =
+        this.store.lookup.tryCanonicalId(middleware) ?? middleware.id;
       this.interceptorRegistry.addResourceMiddlewareInterceptor(
         middleware.id,
         interceptor as ResourceMiddlewareInterceptor,
         ownerResourceId,
+        canonicalMiddlewareId,
       );
     } else {
       unknownMiddlewareTypeError.throw();
@@ -214,6 +227,14 @@ export class MiddlewareManager {
    */
   getInterceptorOwnerSnapshot(): InterceptorOwnerSnapshot {
     return this.interceptorRegistry.getOwnerSnapshot();
+  }
+
+  /**
+   * @internal
+   * Detailed inspection snapshot of middleware-managed runtime interceptors.
+   */
+  getInterceptorInspectionSnapshot(): MiddlewareInterceptorInspectionSnapshot {
+    return this.interceptorRegistry.getInspectionSnapshot();
   }
 
   /**

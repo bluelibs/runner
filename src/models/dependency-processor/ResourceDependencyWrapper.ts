@@ -1,9 +1,7 @@
 import {
   DependencyMapType,
   DependencyValuesType,
-  IResourceMiddleware,
   ITask,
-  ITaskMiddleware,
   ResourceDependencyValuesType,
   TaskCallOptions,
   TaskDependencyWithIntercept,
@@ -12,11 +10,6 @@ import {
 import { interceptAfterLockError } from "../../errors";
 import * as utils from "../../define";
 import { globalResources } from "../../globals/globalResources";
-import type { MiddlewareManager } from "../MiddlewareManager";
-import type {
-  ResourceMiddlewareInterceptor,
-  TaskMiddlewareInterceptor,
-} from "../middleware/types";
 import type { Store } from "../store/Store";
 import type { TaskRunner } from "../TaskRunner";
 import type { RuntimeCallSource } from "../../types/runtimeSource";
@@ -24,8 +17,15 @@ import type {
   TaskLocalInterceptorRecord,
   TaskStoreElementType,
 } from "../../types/storeTypes";
+import {
+  makeOwnerAwareEventManager,
+  makeOwnerAwareMiddlewareManager,
+  makeOwnerAwareTaskRunner,
+} from "./ownerAwareProxies";
 
 const MIDDLEWARE_MANAGER_RESOURCE_ID = globalResources.middlewareManager.id;
+const TASK_RUNNER_RESOURCE_ID = globalResources.taskRunner.id;
+const EVENT_MANAGER_RESOURCE_ID = globalResources.eventManager.id;
 
 /**
  * Decorates extracted resource dependencies with owner-aware task interceptors
@@ -75,11 +75,24 @@ export class ResourceDependencyWrapper {
         : this.makeTaskWithIntercept(dependency, ownerResourceId);
     }
 
-    if (
-      utils.isResource(dependency) &&
-      dependency.id === MIDDLEWARE_MANAGER_RESOURCE_ID
-    ) {
-      return this.makeOwnerAwareMiddlewareManager(extracted, ownerResourceId);
+    if (utils.isResource(dependency)) {
+      if (dependency.id === MIDDLEWARE_MANAGER_RESOURCE_ID) {
+        return this.makeOwnerAwareMiddlewareManager(extracted, ownerResourceId);
+      }
+
+      if (dependency.id === TASK_RUNNER_RESOURCE_ID) {
+        return makeOwnerAwareTaskRunner(
+          extracted,
+          this.resolveDefinitionId(ownerResourceId),
+        );
+      }
+
+      if (dependency.id === EVENT_MANAGER_RESOURCE_ID) {
+        return makeOwnerAwareEventManager(
+          extracted,
+          this.resolveDefinitionId(ownerResourceId),
+        );
+      }
     }
 
     return extracted;
@@ -136,79 +149,9 @@ export class ResourceDependencyWrapper {
     value: unknown,
     ownerResourceId: string,
   ): unknown {
-    if (!value || typeof value !== "object") {
-      return value;
-    }
-
-    const middlewareManager = value as MiddlewareManager;
-    const canonicalOwnerResourceId = this.resolveDefinitionId(ownerResourceId);
-    if (
-      typeof middlewareManager.interceptOwned !== "function" ||
-      typeof middlewareManager.interceptMiddlewareOwned !== "function"
-    ) {
-      return value;
-    }
-
-    return new Proxy(middlewareManager, {
-      get(target, prop, receiver) {
-        if (prop === "intercept") {
-          return (
-            kind: "task" | "resource",
-            interceptor:
-              | TaskMiddlewareInterceptor
-              | ResourceMiddlewareInterceptor,
-          ) => {
-            if (kind === "task") {
-              target.interceptOwned(
-                "task",
-                interceptor as TaskMiddlewareInterceptor,
-                canonicalOwnerResourceId,
-              );
-              return;
-            }
-
-            target.interceptOwned(
-              "resource",
-              interceptor as ResourceMiddlewareInterceptor,
-              canonicalOwnerResourceId,
-            );
-          };
-        }
-
-        if (prop === "interceptMiddleware") {
-          return (
-            middleware:
-              | ITaskMiddleware<any, any, any, any>
-              | IResourceMiddleware<any, any, any, any>,
-            interceptor:
-              | TaskMiddlewareInterceptor
-              | ResourceMiddlewareInterceptor,
-          ) => {
-            if (utils.isTaskMiddleware(middleware)) {
-              target.interceptMiddlewareOwned(
-                middleware,
-                interceptor as TaskMiddlewareInterceptor,
-                canonicalOwnerResourceId,
-              );
-              return;
-            }
-
-            if (utils.isResourceMiddleware(middleware)) {
-              target.interceptMiddlewareOwned(
-                middleware,
-                interceptor as ResourceMiddlewareInterceptor,
-                canonicalOwnerResourceId,
-              );
-            }
-          };
-        }
-
-        const originalValue = Reflect.get(target, prop, receiver);
-        if (typeof originalValue === "function") {
-          return originalValue.bind(target);
-        }
-        return originalValue;
-      },
-    });
+    return makeOwnerAwareMiddlewareManager(
+      value,
+      this.resolveDefinitionId(ownerResourceId),
+    );
   }
 }

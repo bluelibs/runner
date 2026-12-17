@@ -21,9 +21,11 @@ const runtime = await run(app);
 
 const graph = runtime.inspect().snapshot();
 const explanation = runtime.inspect().explain(greet);
+const interceptors = runtime.inspect().interceptors();
 
 console.log(graph.definitions.length);
 console.log(explanation.canonicalId);
+console.log(interceptors.globalTasks.length);
 
 await runtime.dispose();
 ```
@@ -38,9 +40,14 @@ with a typed Runner error.
 
 The first snapshot taken after the Store locks is cached and remains stable through disposal.
 Lifecycle waves therefore describe resources initialized when that snapshot was created: sleeping
-lazy resources are absent, and dry-run runtimes have no lifecycle waves. Middleware interceptors
-installed through `taskRunner`, `eventManager`, or `middlewareManager` are not definition
-middleware and are not listed. Override inspection reports the preserved base identity and winning
+lazy resources are absent, and dry-run runtimes have no lifecycle waves. Runtime interceptors
+installed through `task.intercept`, `taskRunner.intercept`, `eventManager.intercept` /
+`interceptHook`, or `middlewareManager.intercept` / `interceptMiddleware` are not definition
+middleware and stay out of `snapshot()` and `explain(...)`; use `runtime.inspect().interceptors()`
+for an operator-visible, deeply frozen view of all installed runtime interceptors (`globalTasks`,
+`globalResources`, `perTask`, `perTaskMiddleware`, `perResourceMiddleware`, `eventEmissions`, and
+`hookExecutions`), including wrapping order, canonical installing resource id, optional function
+name, and whether a `taskRunner.intercept` uses a `when` filter. Override inspection reports the preserved base identity and winning
 declaring resource; it does not attempt to diff implementation functions. `IRuntime` stays the
 minimal structural runtime contract, while `IInspectableRuntime` adds `inspect()` for code that
 needs to name this capability explicitly.

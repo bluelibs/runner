@@ -16,7 +16,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
   ownership tracking, tags, and graph construction.
 - `StoreLookup.ts` distinguishes extracting a requested ID from finding a
   registered canonical ID. A candidate alone does not prove registration.
-- The EventManager facade also exposes dispatch-adapter installation and effective hook snapshots for Node integrations.
+- The EventManager facade also exposes dispatch-adapter installation, effective hook snapshots for Node integrations, and owner-aware interceptor registration hooks.
 - `StoreBootstrapCoordinator.ts` owns store initialization state, registers
   framework/app definitions, queues resource and `run(..., { overrides })`
   root-level overrides, validates, and starts dependency processing. `Store.processOverrides()`

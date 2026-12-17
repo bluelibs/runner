@@ -247,12 +247,16 @@ export class StoreBootstrapCoordinator {
           this.state.resolveRegisteredDefinition(eventDefinition),
         )) as EventManager["hasListeners"],
       intercept: manager.intercept.bind(manager),
+      interceptOwned: manager.interceptOwned.bind(manager),
       setDispatchAdapter: manager.setDispatchAdapter.bind(manager),
       getDispatchListeners: (event) =>
         manager.getDispatchListeners(
           this.state.resolveRegisteredDefinition(event),
         ),
       interceptHook: manager.interceptHook.bind(manager),
+      interceptHookOwned: manager.interceptHookOwned.bind(manager),
+      getInterceptorInspectionSnapshot:
+        manager.getInterceptorInspectionSnapshot.bind(manager),
       executeHookWithInterceptors:
         manager.executeHookWithInterceptors.bind(manager),
       dispose: manager.dispose.bind(manager),

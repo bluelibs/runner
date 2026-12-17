@@ -6,10 +6,12 @@ import type {
   IRuntimeGraphSnapshot,
   IRuntimeInspectionDependency,
   IRuntimeInspector,
+  IRuntimeInterceptorsSnapshot,
   RuntimeInspectionKind,
 } from "../../types/runtimeInspection";
 import { deepFreeze } from "../../tools/deepFreeze";
 import type { Store } from "../store/Store";
+import { RuntimeInterceptorInspector } from "./RuntimeInterceptorInspector";
 import { RuntimeMiddlewareInspector } from "./RuntimeMiddlewareInspector";
 
 type InspectableDefinition = {
@@ -31,11 +33,14 @@ type CollectedDefinition = {
 export class RuntimeInspector implements IRuntimeInspector {
   readonly #store: Store;
   readonly #middlewareInspector: RuntimeMiddlewareInspector;
+  readonly #interceptorInspector: RuntimeInterceptorInspector;
   #lockedSnapshot?: IRuntimeGraphSnapshot;
+  #lockedInterceptors?: IRuntimeInterceptorsSnapshot;
 
   public constructor(store: Store) {
     this.#store = store;
     this.#middlewareInspector = new RuntimeMiddlewareInspector(store);
+    this.#interceptorInspector = new RuntimeInterceptorInspector(store);
   }
 
   /** Returns an immutable snapshot ordered by canonical definition id. */
@@ -85,6 +90,21 @@ export class RuntimeInspector implements IRuntimeInspector {
     }
 
     return definition;
+  }
+
+  /** Returns an immutable snapshot of active runtime interceptors. */
+  public interceptors(): IRuntimeInterceptorsSnapshot {
+    if (this.#lockedInterceptors) {
+      return this.#lockedInterceptors;
+    }
+
+    const snapshot = this.#interceptorInspector.inspect();
+
+    if (this.#store.isLocked && this.#store.getEventManager().isLocked) {
+      this.#lockedInterceptors = snapshot;
+    }
+
+    return snapshot;
   }
 
   private inspectDefinition(

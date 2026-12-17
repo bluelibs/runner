@@ -1,4 +1,10 @@
 import { lockedError } from "../../errors";
+import type {
+  IRuntimeGlobalResourceInterceptorInspection,
+  IRuntimeGlobalTaskInterceptorInspection,
+  IRuntimeMiddlewareInterceptorInspection,
+  RuntimeGlobalTaskInterceptorSource,
+} from "../../types/runtimeInspection";
 import {
   TaskMiddlewareInterceptor,
   ResourceMiddlewareInterceptor,
@@ -7,6 +13,31 @@ import {
 type InterceptorRecord<TInterceptor> = {
   interceptor: TInterceptor;
   ownerResourceId?: string;
+  name?: string;
+};
+
+type GlobalTaskInterceptorRecord =
+  InterceptorRecord<TaskMiddlewareInterceptor> & {
+    source: RuntimeGlobalTaskInterceptorSource;
+    filtered: boolean;
+  };
+
+type PerMiddlewareInterceptorRecord<TInterceptor> =
+  InterceptorRecord<TInterceptor> & {
+    targetId: string;
+  };
+
+export type GlobalTaskInterceptorMetadata = {
+  source?: RuntimeGlobalTaskInterceptorSource;
+  filtered?: boolean;
+  name?: string;
+};
+
+export type MiddlewareInterceptorInspectionSnapshot = {
+  globalTasks: readonly IRuntimeGlobalTaskInterceptorInspection[];
+  globalResources: readonly IRuntimeGlobalResourceInterceptorInspection[];
+  perTaskMiddleware: readonly IRuntimeMiddlewareInterceptorInspection[];
+  perResourceMiddleware: readonly IRuntimeMiddlewareInterceptorInspection[];
 };
 
 export type InterceptorOwnerSnapshot = {
@@ -20,125 +51,122 @@ export type InterceptorOwnerSnapshot = {
   >;
 };
 
+function resolveInterceptorName(
+  interceptor: { readonly name: string },
+  explicitName?: string,
+): string | undefined {
+  const candidate = explicitName ?? interceptor.name;
+  return candidate.length > 0 ? candidate : undefined;
+}
+
 /**
  * Centralized registry for all interceptor types.
  * Manages storage and retrieval of global and per-middleware interceptors.
  */
 export class InterceptorRegistry {
-  private taskInterceptors: InterceptorRecord<TaskMiddlewareInterceptor>[] = [];
+  private taskInterceptors: GlobalTaskInterceptorRecord[] = [];
   private resourceInterceptors: InterceptorRecord<ResourceMiddlewareInterceptor>[] =
     [];
   private perTaskMiddleware: Map<
     string,
-    InterceptorRecord<TaskMiddlewareInterceptor>[]
+    PerMiddlewareInterceptorRecord<TaskMiddlewareInterceptor>[]
   > = new Map();
   private perResourceMiddleware: Map<
     string,
-    InterceptorRecord<ResourceMiddlewareInterceptor>[]
+    PerMiddlewareInterceptorRecord<ResourceMiddlewareInterceptor>[]
   > = new Map();
 
   #isLocked = false;
 
-  /**
-   * Gets the current lock status
-   */
   get isLocked(): boolean {
     return this.#isLocked;
   }
 
-  /**
-   * Locks the registry, preventing any further modifications
-   */
   lock(): void {
     this.#isLocked = true;
   }
 
-  /**
-   * Throws an error if the registry is locked
-   */
   private checkLock(): void {
     if (this.#isLocked) {
       lockedError.throw({ what: "MiddlewareManager" });
     }
   }
 
-  /**
-   * Adds a global task interceptor
-   */
   addGlobalTaskInterceptor(
     interceptor: TaskMiddlewareInterceptor,
     ownerResourceId?: string,
+    metadata?: GlobalTaskInterceptorMetadata,
   ): void {
     this.checkLock();
-    this.taskInterceptors.push({ interceptor, ownerResourceId });
+    this.taskInterceptors.push({
+      interceptor,
+      ownerResourceId,
+      source: metadata?.source ?? "middlewareManager",
+      filtered: metadata?.filtered ?? false,
+      name: resolveInterceptorName(interceptor, metadata?.name),
+    });
   }
 
-  /**
-   * Adds a global resource interceptor
-   */
   addGlobalResourceInterceptor(
     interceptor: ResourceMiddlewareInterceptor,
     ownerResourceId?: string,
   ): void {
     this.checkLock();
-    this.resourceInterceptors.push({ interceptor, ownerResourceId });
+    this.resourceInterceptors.push({
+      interceptor,
+      ownerResourceId,
+      name: resolveInterceptorName(interceptor),
+    });
   }
 
-  /**
-   * Adds an interceptor for a specific task middleware instance
-   */
   addTaskMiddlewareInterceptor(
     middlewareId: string,
     interceptor: TaskMiddlewareInterceptor,
     ownerResourceId?: string,
+    canonicalMiddlewareId: string = middlewareId,
   ): void {
     this.checkLock();
     if (!this.perTaskMiddleware.has(middlewareId)) {
       this.perTaskMiddleware.set(middlewareId, []);
     }
-    this.perTaskMiddleware
-      .get(middlewareId)!
-      .push({ interceptor, ownerResourceId });
+    this.perTaskMiddleware.get(middlewareId)!.push({
+      interceptor,
+      ownerResourceId,
+      name: resolveInterceptorName(interceptor),
+      targetId: canonicalMiddlewareId,
+    });
   }
 
-  /**
-   * Adds an interceptor for a specific resource middleware instance
-   */
   addResourceMiddlewareInterceptor(
     middlewareId: string,
     interceptor: ResourceMiddlewareInterceptor,
     ownerResourceId?: string,
+    canonicalMiddlewareId: string = middlewareId,
   ): void {
     this.checkLock();
     if (!this.perResourceMiddleware.has(middlewareId)) {
       this.perResourceMiddleware.set(middlewareId, []);
     }
-    this.perResourceMiddleware
-      .get(middlewareId)!
-      .push({ interceptor, ownerResourceId });
+    this.perResourceMiddleware.get(middlewareId)!.push({
+      interceptor,
+      ownerResourceId,
+      name: resolveInterceptorName(interceptor),
+      targetId: canonicalMiddlewareId,
+    });
   }
 
-  /**
-   * Gets all global task interceptors
-   */
   getGlobalTaskInterceptors(): readonly TaskMiddlewareInterceptor[] {
     return Object.freeze(
       this.taskInterceptors.map((record) => record.interceptor),
     );
   }
 
-  /**
-   * Gets all global resource interceptors
-   */
   getGlobalResourceInterceptors(): readonly ResourceMiddlewareInterceptor[] {
     return Object.freeze(
       this.resourceInterceptors.map((record) => record.interceptor),
     );
   }
 
-  /**
-   * Gets interceptors for a specific task middleware
-   */
   getTaskMiddlewareInterceptors(
     middlewareId: string,
   ): readonly TaskMiddlewareInterceptor[] {
@@ -146,14 +174,58 @@ export class InterceptorRegistry {
     return Object.freeze(interceptors.map((record) => record.interceptor));
   }
 
-  /**
-   * Gets interceptors for a specific resource middleware
-   */
   getResourceMiddlewareInterceptors(
     middlewareId: string,
   ): readonly ResourceMiddlewareInterceptor[] {
     const interceptors = this.perResourceMiddleware.get(middlewareId) ?? [];
     return Object.freeze(interceptors.map((record) => record.interceptor));
+  }
+
+  getInspectionSnapshot(): MiddlewareInterceptorInspectionSnapshot {
+    return {
+      globalTasks: this.taskInterceptors.map((record, order) => ({
+        order,
+        source: record.source,
+        ownerResourceId: record.ownerResourceId,
+        name: record.name,
+        filtered: record.filtered,
+      })),
+      globalResources: this.resourceInterceptors.map((record, order) => ({
+        order,
+        ownerResourceId: record.ownerResourceId,
+        name: record.name,
+      })),
+      perTaskMiddleware: this.extractPerMiddlewareInspection(
+        this.perTaskMiddleware,
+      ),
+      perResourceMiddleware: this.extractPerMiddlewareInspection(
+        this.perResourceMiddleware,
+      ),
+    };
+  }
+
+  private extractPerMiddlewareInspection<TInterceptor>(
+    map: ReadonlyMap<
+      string,
+      readonly PerMiddlewareInterceptorRecord<TInterceptor>[]
+    >,
+  ): IRuntimeMiddlewareInterceptorInspection[] {
+    const entries: IRuntimeMiddlewareInterceptorInspection[] = [];
+    for (const records of map.values()) {
+      records.forEach((record, order) => {
+        entries.push({
+          middlewareId: record.targetId,
+          order,
+          ownerResourceId: record.ownerResourceId,
+          name: record.name,
+        });
+      });
+    }
+    return entries.sort(
+      (left, right) =>
+        left.middlewareId.localeCompare(right.middlewareId) ||
+        left.order - right.order,
+    );
   }
 
   getOwnerSnapshot(): InterceptorOwnerSnapshot {
