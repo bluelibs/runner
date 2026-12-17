@@ -11,6 +11,7 @@
 
 ### Fixes
 
+- Enforce strict duplicate-override validation when `run(app, { dryRun: true })` is used, even in `test` mode / `NODE_ENV=test`, so dry-run preflight checks reject accidental duplicate override targets that would fail in production.
 - Skip re-registering owned child registrations when applying a resource override in `StoreRegistryDefinitionRegistrar`, allowing non-leaf resources (including the root resource) to be overridden cleanly without false `duplicateRegistration` failures.
 
 ## 6.11.0

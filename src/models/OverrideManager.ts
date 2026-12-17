@@ -210,8 +210,17 @@ export class OverrideManager {
     return undefined;
   }
 
-  private isTestMode(): boolean {
-    return this.registry.getStoreMode() === RunnerMode.TEST;
+  private allowTestModeDuplicateTargets = true;
+
+  public setAllowTestModeDuplicateTargets(allow: boolean): void {
+    this.allowTestModeDuplicateTargets = allow;
+  }
+
+  private allowsDuplicateTargets(): boolean {
+    return (
+      this.allowTestModeDuplicateTargets &&
+      this.registry.getStoreMode() === RunnerMode.TEST
+    );
   }
 
   private resolveWinningOverride(
@@ -269,7 +278,7 @@ export class OverrideManager {
       return;
     }
 
-    if (!this.isTestMode()) {
+    if (!this.allowsDuplicateTargets()) {
       overrideDuplicateTargetError.throw({
         targetId: this.getOverrideId(candidate.override),
         sources: this.getOverrideSourcesById(targetId),

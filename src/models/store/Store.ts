@@ -350,6 +350,7 @@ export class Store {
     runtimeResult: RunResult<unknown>,
     options?: {
       debug?: DebugFriendlyConfig;
+      dryRun?: boolean;
       executionContext?: RunResult<unknown>["runOptions"]["executionContext"];
       identity?: IdentityAsyncContext | null;
       overrides?: readonly OverridableElements[];

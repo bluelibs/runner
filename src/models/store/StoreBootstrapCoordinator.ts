@@ -61,6 +61,7 @@ export class StoreBootstrapCoordinator {
     runtimeResult: RunResult<unknown>,
     options?: {
       debug?: DebugFriendlyConfig;
+      dryRun?: boolean;
       executionContext?: RunResult<unknown>["runOptions"]["executionContext"];
       identity?: IdentityAsyncContext | null;
       overrides?: readonly OverridableElements[];
@@ -84,6 +85,9 @@ export class StoreBootstrapCoordinator {
     this.state.registry.clearHookTargetResolutionCache();
     this.state.validator.runSanityChecks();
 
+    this.state.overrideManager.setAllowTestModeDuplicateTargets(
+      !options?.dryRun,
+    );
     const overrideTraversalVisited = new Set<string>();
     for (const resource of this.state.resources.values()) {
       this.state.overrideManager.storeOverridesDeeply(

@@ -146,12 +146,12 @@ Important override rules:
 - `r.override(base, fn)` creates a replacement definition
 - `.overrides([...])` and `run(app, { overrides: [...] })` accept override definitions only
 - `run(app, { overrides: [...] })` applies overrides at the root resource after `app.overrides([...])`, preserving canonical ids and root isolation
-- duplicate override targets are allowed only in resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
+- duplicate override targets are allowed only in non-`dryRun` resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
 - in `test` mode, ancestor/descendant conflicts resolve to the outermost declaring resource
 - in `test` mode, same-resource duplicates resolve to the last declaration (so `run(app, { overrides })` overrides `app.overrides([...])`)
 - unrelated duplicate override sources still fail fast, even in `test` mode
-- duplicate override targets fail fast outside `test` mode
-- validate your real production graph in tests with `await using _ = await run(app, { dryRun: true, mode: "prod" })` so accidental duplicate overrides in `app` cannot pass under `NODE_ENV=test` and fail in production
+- duplicate override targets fail fast outside `test` mode and whenever `dryRun: true`
+- validate your strict production graph in tests with `await using _ = await run(app, { dryRun: true })` so accidental duplicate overrides in `app` cannot hide behind `NODE_ENV=test`
 - do not place both base and override in `.register([...])`
 
 ### Capturing Execution Context in Integration Tests

@@ -234,8 +234,10 @@ export type RunOptions = {
   /**
    * Defaults to false.
    *
-   * Dry run mode. When true, the runner will setup the system, ensure there are no errors, but will not start the system.
-   * Your resources will not be initialized, and no events will be emitted. This is useful for testing and debugging.
+   * Dry run mode. When true, the runner sets up and validates the graph
+   * without running resource `init()` / `ready()` or emitting events.
+   * Always enforces strict duplicate-override validation (even in `test` mode
+   * or under `NODE_ENV=test`) so preflight checks match production graph rules.
    *
    * Note: this cannot catch init() errors that happen within resources.
    */
@@ -277,10 +279,10 @@ export type RunOptions = {
    * Accepts the same override definitions created by `r.override(...)` as
    * `resource.overrides([...])`, preserving canonical IDs, root
    * `isolate.exports`, and `runtime.value`. Follows Runner's standard override
-   * validation and mode-based precedence rules: outside `test` mode, duplicate
-   * override targets fail fast; in `test` mode, `run(..., { overrides })`
-   * declarations apply after the root resource's own `.overrides([...])`, so
-   * later entries win.
+   * validation and mode-based precedence rules: outside `test` mode (and
+   * always when `dryRun: true`), duplicate override targets fail fast; in
+   * non-dry-run `test` mode, `run(..., { overrides })` declarations apply
+   * after the root resource's own `.overrides([...])`, so later entries win.
    */
   overrides?: OverridableElements[];
 };

@@ -174,7 +174,7 @@ The returned runtime also exposes: `runOptions`, `mode` (`"dev" | "pre-prod" | "
 
 Important run options:
 
-- `dryRun: true`: validate the graph without running `init()` / `ready()` or starting ingress
+- `dryRun: true`: validate the strict graph without running `init()` / `ready()` or starting ingress (always rejects duplicate override targets, even under `NODE_ENV=test` / `mode: "test"`)
 - `lazy: true`: keep startup-unused resources asleep until `getLazyResourceValue(...)` wakes them, then runs their `ready()` on demand
 - `lifecycleMode: "parallel"`: preserve dependency ordering, but run same-wave lifecycle hooks in parallel
 - `shutdownHooks: true`: install graceful `SIGINT` / `SIGTERM` hooks; signals during bootstrap cancel startup and roll back initialized resources
@@ -578,9 +578,9 @@ Important rules:
 - In unit tests, build the smallest root resource that expresses the contract you care about, or run your real `app` with `await using runtime = await run(app, { overrides: [...] })` (requires `Symbol.asyncDispose` at runtime and `@types/node` or `ESNext.Disposable` types; install any runtime polyfill before `run(app)`, or use `try/finally` + `await runtime.dispose()`).
 - Assert through `runTask`, `emitEvent`, `getResourceValue`, or `getResourceConfig`. `await using` disposes the runtime automatically on exit or throw.
 - `r.override(base, fn)` is the standard way to swap behavior in tests while preserving ids. Pass overrides via `run(app, { overrides: [...] })` or `.overrides([...])`.
-- Duplicate override targets are allowed only in resolved `test` mode.
+- Duplicate override targets are allowed only in non-`dryRun` resolved `test` mode.
   The outermost declaring resource wins, and same-resource duplicates use the last declaration.
-- Validate the strict production graph in tests with `await using _ = await run(app, { dryRun: true, mode: "prod" })` so accidental duplicate overrides in `app` cannot hide behind `test` mode.
+- Validate the strict production graph in tests with `await using _ = await run(app, { dryRun: true })` (`dryRun` always rejects duplicate override targets, even under `NODE_ENV=test` / `mode: "test"`).
 
 ## Composition Boundaries
 
@@ -634,7 +634,7 @@ Overrides:
 - `.overrides([...])` and `run(app, { overrides: [...] })` apply override definitions during bootstrap. `run(app, { overrides })` declares overrides at the root resource after `app.overrides([...])`, keeping canonical ids and root `isolate.exports` unchanged.
 - Override direction is downstream-only: declare overrides from the resource that owns the target subtree or from one of its ancestors. Child resources cannot replace parent-owned or sibling-owned definitions.
 - Override targets must already exist in the graph.
-- Outside `test` mode, duplicate override targets fail fast. In `test`, the outermost declaring resource wins and same-resource duplicates use the last declaration.
+- Outside `test` mode (and always when `dryRun: true`), duplicate override targets fail fast. In non-`dryRun` `test` mode, the outermost declaring resource wins and same-resource duplicates use the last declaration.
 
 ## Tags and Scheduling
 

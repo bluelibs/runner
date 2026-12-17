@@ -3660,7 +3660,7 @@ Pass as the second argument to `run(app, options)`.
 | `signal`           | `AbortSignal`                                   | Outer runtime shutdown trigger. Aborting it cancels bootstrap before readiness or starts graceful disposal after readiness, and stays separate from `context.signal`. |
 | `dispose`          | `object`                                        | Configure shutdown budgets: `totalBudgetMs`, `drainingBudgetMs`, `abortWindowMs`, and `cooldownWindowMs`. |
 | `onUnhandledError` | `(info) => void \| Promise<void>`               | Custom handler for unhandled errors caught by Runner. |
-| `dryRun`           | `boolean`                                       | Validate the graph without running resource lifecycle. |
+| `dryRun`           | `boolean`                                       | Validate the strict graph without running resource lifecycle (always rejects duplicate override targets, even in `test` mode). |
 | `lazy`             | `boolean`                                       | Skip startup-unused resources until `getLazyResourceValue(...)` wakes them. |
 | `lifecycleMode`    | `"sequential" \| "parallel"`                    | Control startup and disposal scheduling strategy. |
 | `executionContext` | `boolean \| ExecutionContextOptions`            | Enable correlation ids, execution frames, and inherited execution signals. |
@@ -7088,12 +7088,12 @@ Important override rules:
 - `r.override(base, fn)` creates a replacement definition
 - `.overrides([...])` and `run(app, { overrides: [...] })` accept override definitions only
 - `run(app, { overrides: [...] })` applies overrides at the root resource after `app.overrides([...])`, preserving canonical ids and root isolation
-- duplicate override targets are allowed only in resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
+- duplicate override targets are allowed only in non-`dryRun` resolved `test` mode, whether that came from `mode: "test"` or auto-detected `NODE_ENV=test`
 - in `test` mode, ancestor/descendant conflicts resolve to the outermost declaring resource
 - in `test` mode, same-resource duplicates resolve to the last declaration (so `run(app, { overrides })` overrides `app.overrides([...])`)
 - unrelated duplicate override sources still fail fast, even in `test` mode
-- duplicate override targets fail fast outside `test` mode
-- validate your real production graph in tests with `await using _ = await run(app, { dryRun: true, mode: "prod" })` so accidental duplicate overrides in `app` cannot pass under `NODE_ENV=test` and fail in production
+- duplicate override targets fail fast outside `test` mode and whenever `dryRun: true`
+- validate your strict production graph in tests with `await using _ = await run(app, { dryRun: true })` so accidental duplicate overrides in `app` cannot hide behind `NODE_ENV=test`
 - do not place both base and override in `.register([...])`
 
 ### Capturing Execution Context in Integration Tests

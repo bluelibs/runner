@@ -19,7 +19,8 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - The EventManager facade also exposes dispatch-adapter installation, effective hook snapshots for Node integrations, and owner-aware interceptor registration hooks.
 - `StoreBootstrapCoordinator.ts` owns store initialization state, registers
   framework/app definitions, queues resource and `run(..., { overrides })`
-  root-level overrides, validates, and starts dependency processing. `Store.processOverrides()`
+  root-level overrides (enforcing strict duplicate-override rejection whenever
+  `dryRun: true`, even in `test` mode), validates, and starts dependency processing. `Store.processOverrides()`
   refreshes `Store.root` if the root resource itself is overridden, and resource
   override writes skip re-registering already-compiled owned children.
 - `StoreLifecycleCoordinator.ts` owns init/ready/dispose wave state and resource

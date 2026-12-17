@@ -120,6 +120,7 @@ export async function run<C, V extends Promise<any>>(
     shutdownController.assertNotAborted();
     store.initializeStore(resource, config, runtimeResult, {
       debug: normalizedOptions.debug,
+      dryRun: normalizedOptions.dryRun,
       executionContext: normalizedOptions.executionContext,
       identity: normalizedOptions.identity,
       overrides: normalizedOptions.overrides,
