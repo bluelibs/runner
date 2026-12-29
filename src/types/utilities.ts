@@ -30,9 +30,11 @@ export * from "./symbols";
 export type {
   InferStandardSchemaOutput,
   StandardJSONSchemaV1Props,
+  StandardJSONSchemaV1Options,
   StandardJSONSchemaV1Target,
   StandardSchemaV1,
   StandardSchemaV1Issue,
+  StandardSchemaV1Options,
   StandardSchemaV1PathSegment,
   StandardSchemaV1Props,
   StandardSchemaV1Result,

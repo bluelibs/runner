@@ -32,12 +32,7 @@ export class StoreRegistryOwnedRegistrationCompiler {
     runtimeMode: RunnerMode | undefined,
     storeGenericItem: StoreGenericItemHandler,
   ): void {
-    const registerEntries =
-      typeof element.register === "function"
-        ? element.register(config as _C, runtimeMode as RunnerMode)
-        : element.register;
-    const items = registerEntries ?? [];
-    this.assignNormalizedRegisterEntries(element, items);
+    const items = this.resolveRegistrationItems(element, config, runtimeMode);
 
     const ownerScope = createOwnerScope(element.id);
     const scopedItems = items.map((item) =>
@@ -52,6 +47,18 @@ export class StoreRegistryOwnedRegistrationCompiler {
       storeGenericItem(compiledItem);
       this.registerCompiledItemAliases(originalItem, compiledItem);
     }
+  }
+
+  /**
+   * Resolves a function-based `register` declaration into its runtime array
+   * without registering the resource's children again.
+   */
+  normalizeRegistration<_C>(
+    element: IResource<_C>,
+    config: _C | undefined,
+    runtimeMode: RunnerMode | undefined,
+  ): void {
+    this.resolveRegistrationItems(element, config, runtimeMode);
   }
 
   computeCanonicalId(
@@ -115,6 +122,20 @@ export class StoreRegistryOwnedRegistrationCompiler {
     }
 
     element.register = items;
+  }
+
+  private resolveRegistrationItems<_C>(
+    element: IResource<_C>,
+    config: _C | undefined,
+    runtimeMode: RunnerMode | undefined,
+  ): RegisterableItem[] {
+    const registerEntries =
+      typeof element.register === "function"
+        ? element.register(config as _C, runtimeMode as RunnerMode)
+        : element.register;
+    const items = registerEntries ?? [];
+    this.assignNormalizedRegisterEntries(element, items);
+    return items;
   }
 
   private registerCompiledItemAliases(

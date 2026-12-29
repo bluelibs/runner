@@ -109,6 +109,24 @@ describe("RuntimeInspector.interceptors() edge cases", () => {
     expect(second.inspect().interceptors().globalTasks).toEqual([]);
   });
 
+  it("locks middlewareManager before caching the interceptor snapshot", async () => {
+    const app = r
+      .resource("app")
+      .dependencies({ middlewareManager: resources.middlewareManager })
+      .init(async (_config, { middlewareManager }) => middlewareManager)
+      .build();
+
+    await using runtime = await run(app, { shutdownHooks: false });
+    const middlewareManager = runtime.store.getMiddlewareManager();
+    const first = runtime.inspect().interceptors();
+
+    expect(middlewareManager.isLocked).toBe(true);
+    expect(() =>
+      middlewareManager.intercept("task", async (next, input) => next(input)),
+    ).toThrow(/locked/i);
+    expect(runtime.inspect().interceptors()).toBe(first);
+  });
+
   it("leaves non-object or non-owned taskRunner/eventManager values unwrapped", () => {
     const plain = { intercept: () => undefined };
     expect(makeOwnerAwareTaskRunner(null, "app.r")).toBeNull();

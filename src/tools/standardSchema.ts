@@ -63,7 +63,7 @@ export function formatStandardSchemaIssues(
 
 /**
  * Guards whether a value implements the Standard Schema v1 `"~standard"` contract.
- * Accepts both plain objects (e.g. Valibot, Zod, Effect) and callable functions
+ * Accepts both plain objects (e.g. Valibot, Zod) and callable functions
  * (e.g. ArkType).
  */
 export function isStandardSchemaV1<T = unknown>(
@@ -107,7 +107,7 @@ export function toValidationSchemaFromStandard<T>(
         );
       }
 
-      if (result.issues !== undefined) {
+      if (result.issues) {
         throw createError(formatStandardSchemaIssues(result.issues));
       }
 

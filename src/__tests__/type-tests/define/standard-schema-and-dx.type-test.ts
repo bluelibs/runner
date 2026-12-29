@@ -30,6 +30,19 @@ declare const minimalStandardSchema: {
   };
 };
 
+// A schema whose optional `types.output` is explicitly unknown still infers
+// the output returned from validate().
+declare const unknownOutputStandardSchema: {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: "unknown-output";
+    readonly types?: { readonly input: unknown; readonly output: unknown };
+    readonly validate: (value: unknown) => {
+      readonly value: { id: number };
+    };
+  };
+};
+
 // Callable Standard Schema (ArkType-style)
 declare const callableStandardSchema: ((value: unknown) => unknown) &
   StandardSchemaV1<string, { slug: string }>;
@@ -43,6 +56,12 @@ export type _InferredTransform = AssertTrue<
 export type _InferredMinimal = AssertTrue<
   AssertEqual<
     InferValidationSchemaInput<typeof minimalStandardSchema>,
+    { id: number }
+  >
+>;
+export type _InferredUnknownOutput = AssertTrue<
+  AssertEqual<
+    InferValidationSchemaInput<typeof unknownOutputStandardSchema>,
     { id: number }
   >
 >;

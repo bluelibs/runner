@@ -114,7 +114,7 @@ await runtime.dispose();
   - event -> `.payloadSchema(...)`
   - error -> `.dataSchema(...)`
 - Tasks use `.resultSchema()` for output validation.
-- Schema slots accept: raw Match patterns, compiled Match schemas, decorator-backed classes, Standard Schema v1 (`"~standard"`) schemas (Valibot, ArkType, Effect Schema, TypeBox, Zod v3.24+/v4), or any schema object exposing `parse(...)`.
+- Schema slots accept: raw Match patterns, compiled Match schemas, decorator-backed classes, Standard Schema v1 (`"~standard"`) schemas (for example Valibot, ArkType, and Zod v3.24+/v4), or any schema object exposing `parse(...)`.
 - Schema resolution prefers `parse(input)` when present, then Standard Schema v1 (`"~standard"`), then decorated class shorthand, then raw Match patterns compiled once and reused. Standard Schema validation is synchronous (async validators fail fast); when Runner adapts a Standard Schema (rather than keeping a `.parse()` schema unchanged), it forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `toJSONSchema()` when present.
 - Prefer `Match.compile(...)` when you want to reuse a schema value yourself or access `.pattern`, `.parse()`, `.test()`, and `.toJSONSchema()` directly.
 
@@ -793,20 +793,20 @@ Identity API: `use()` (throws when missing), `tryUse()` (returns `undefined`), `
 
 Constraints: `tenantId` must be non-empty, no `:`, not `__global__`. `roles` must be string array, no empty entries. Identity is the async-context payload for partitioning and gates, not an identity-provider abstraction.
 
-Identity-aware middleware (`cache`, `rateLimit`, `debounce`, `throttle`, `concurrency`) automatically use the tenant keyspace when identity context exists, even when you omit `identityScope`.
+Identity-aware middleware (`cache`, `rateLimit`, `debounce`, `throttle`, `concurrency`) automatically use the tenant keyspace when an identity with a `tenantId` is active, even when you omit `identityScope`.
 
 `identityScope` controls middleware key partitioning:
 
 | Scope                                           | Behavior                                                                         |
 | ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| _(omit)_                                        | Opportunistic tenant scope: partitions as `<tenantId>:...` when identity exists; falls back to the shared unscoped bucket when absent (fails open). |
+| _(omit)_                                        | Opportunistic tenant scope: partitions as `<tenantId>:...` when a tenant ID exists; falls back to the shared unscoped bucket when the tenant ID is absent (fails open). |
 | `{ tenant: false }`                             | Disable identity-based partitioning; shared keyspace.                            |
 | `{ tenant: true }`                              | Require `tenantId`; partition as `<tenantId>:...`                                |
 | `{ tenant: true, user: true }`                  | Require `tenantId` + `userId`; partition as `<tenantId>:<userId>:...`            |
 | `{ required: false, tenant: true }`             | Optional `<tenantId>:...` partitioning.                                          |
 | `{ required: false, tenant: true, user: true }` | Optional `<tenantId>:<userId>:...` partitioning.                                 |
 
-When `identityScope` object is present with `tenant: true`, `required` defaults to `true`. Missing required identity fields fail fast with `identityContextRequiredError`. For fail-closed multi-tenant enforcement across a subtree, declare `subtree({ middleware: { identityScope: { tenant: true } } })` (and/or a task gate via `subtree({ tasks: { identity: {} } })`).
+When `identityScope` object is present with `tenant: true`, `required` defaults to `true`. Missing required identity fields fail fast with `identityContextRequiredError`. Identity-scoped middleware can fail closed with `{ tenant: true }`; for subtree-wide enforcement, add `subtree({ tasks: { identity: {} } })`, because middleware scope policy does not gate tasks that do not use identity-scoped middleware.
 
 If your SaaS only has users and no real tenant model, provide a constant tenant such as `tenantId: "app"` at ingress and use `{ tenant: true, user: true }` for per-user buckets.
 

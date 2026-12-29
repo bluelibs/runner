@@ -590,10 +590,12 @@ describe("MiddlewareManager", () => {
         runtime.store.findIdByDefinition(ownerResource),
       ]);
       expect(snapshot.perTaskMiddlewareInterceptorOwnerIds).toEqual({
-        [taskMiddleware.id]: [runtime.store.findIdByDefinition(ownerResource)],
+        [runtime.store.findIdByDefinition(taskMiddleware)]: [
+          runtime.store.findIdByDefinition(ownerResource),
+        ],
       });
       expect(snapshot.perResourceMiddlewareInterceptorOwnerIds).toEqual({
-        [resourceMiddleware.id]: [
+        [runtime.store.findIdByDefinition(resourceMiddleware)]: [
           runtime.store.findIdByDefinition(ownerResource),
         ],
       });

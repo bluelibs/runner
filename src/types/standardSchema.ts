@@ -13,7 +13,9 @@ export interface StandardSchemaV1Issue {
   /** Human-readable validation error message. */
   readonly message: string;
   /** Optional path from the root value to the failing field. */
-  readonly path?: ReadonlyArray<PropertyKey | StandardSchemaV1PathSegment>;
+  readonly path?:
+    | ReadonlyArray<PropertyKey | StandardSchemaV1PathSegment>
+    | undefined;
 }
 
 /**
@@ -41,27 +43,44 @@ export interface StandardSchemaV1Types<Input = unknown, Output = Input> {
 }
 
 /**
+ * Standard Schema v1 validation options.
+ */
+export interface StandardSchemaV1Options {
+  /** Vendor-specific options passed through to the validator. */
+  readonly libraryOptions?: Record<string, unknown> | undefined;
+}
+
+/**
  * Standard JSON Schema v1 target identifier supported by Runner's adapter.
  */
 export type StandardJSONSchemaV1Target =
   | "draft-2020-12"
   | "draft-07"
-  | "openapi-3.0";
+  | "openapi-3.0"
+  | (string & {});
+
+/**
+ * Options for a Standard JSON Schema v1 conversion.
+ */
+export interface StandardJSONSchemaV1Options {
+  /** Requested JSON Schema target. */
+  readonly target: StandardJSONSchemaV1Target;
+  /** Vendor-specific options passed through to the converter. */
+  readonly libraryOptions?: Record<string, unknown> | undefined;
+}
 
 /**
  * Optional Standard JSON Schema v1 conversion hooks exposed under `"~standard"`.
  */
 export interface StandardJSONSchemaV1Props {
   /** Generates JSON Schema for the schema's input representation. */
-  readonly input: (options: {
-    readonly target: StandardJSONSchemaV1Target;
-    readonly libraryOptions?: Record<string, unknown>;
-  }) => Record<string, unknown>;
+  readonly input: (
+    options: StandardJSONSchemaV1Options,
+  ) => Record<string, unknown>;
   /** Generates JSON Schema for the schema's output representation. */
-  readonly output?: (options: {
-    readonly target: StandardJSONSchemaV1Target;
-    readonly libraryOptions?: Record<string, unknown>;
-  }) => Record<string, unknown>;
+  readonly output: (
+    options: StandardJSONSchemaV1Options,
+  ) => Record<string, unknown>;
 }
 
 /**
@@ -75,23 +94,36 @@ export interface StandardSchemaV1Props<Input = unknown, Output = Input> {
   /** Validates an unknown value and returns either `{ value }` or `{ issues }`. */
   readonly validate: (
     value: unknown,
+    options?: StandardSchemaV1Options | undefined,
   ) => StandardSchemaV1Result<Output> | Promise<StandardSchemaV1Result<Output>>;
   /** Optional type-only metadata used for static input/output inference. */
-  readonly types?: StandardSchemaV1Types<Input, Output>;
+  readonly types?: StandardSchemaV1Types<Input, Output> | undefined;
   /** Optional Standard JSON Schema v1 conversion hooks. */
-  readonly jsonSchema?: StandardJSONSchemaV1Props;
+  readonly jsonSchema?: StandardJSONSchemaV1Props | undefined;
 }
 
 /**
  * Minimal structural Standard Schema v1 contract supported across Runner schema slots.
  *
- * Compatible with Valibot, ArkType, Zod v3.24+/v4, Effect Schema, TypeBox, and
- * any library implementing the Standard Schema v1 specification.
+ * Compatible with libraries implementing the Standard Schema v1 specification,
+ * including Valibot, ArkType, and Zod v3.24+/v4.
  */
 export interface StandardSchemaV1<Input = unknown, Output = Input> {
   /** Standard Schema v1 protocol metadata and validator. */
   readonly "~standard": StandardSchemaV1Props<Input, Output>;
 }
+
+type InferStandardSchemaValidatedOutput<TSchema> = TSchema extends {
+  readonly "~standard": {
+    readonly validate: (...args: any[]) => infer TResult;
+  };
+}
+  ? Awaited<TResult> extends infer TResolved
+    ? TResolved extends { readonly value: infer TValue }
+      ? TValue
+      : never
+    : never
+  : never;
 
 /**
  * Infers the validated output type from a {@link StandardSchemaV1} schema.
@@ -99,13 +131,13 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
 export type InferStandardSchemaOutput<TSchema> = TSchema extends {
   readonly "~standard": {
     readonly version: 1;
-    readonly types?: { readonly output: infer TOutput };
+    readonly types?: { readonly output: infer TOutput } | undefined;
   };
 }
   ? unknown extends TOutput
-    ? TSchema extends StandardSchemaV1<any, infer TValidateOutput>
-      ? TValidateOutput
-      : TOutput
+    ? [InferStandardSchemaValidatedOutput<TSchema>] extends [never]
+      ? TOutput
+      : InferStandardSchemaValidatedOutput<TSchema>
     : TOutput
   : TSchema extends StandardSchemaV1<any, infer TValidateOutput>
     ? TValidateOutput

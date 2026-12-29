@@ -202,19 +202,17 @@ export class MiddlewareManager {
       const canonicalMiddlewareId =
         this.store.lookup.tryCanonicalId(middleware) ?? middleware.id;
       this.interceptorRegistry.addTaskMiddlewareInterceptor(
-        middleware.id,
+        canonicalMiddlewareId,
         interceptor as TaskMiddlewareInterceptor,
         ownerResourceId,
-        canonicalMiddlewareId,
       );
     } else if (isResourceMiddleware(middleware)) {
       const canonicalMiddlewareId =
         this.store.lookup.tryCanonicalId(middleware) ?? middleware.id;
       this.interceptorRegistry.addResourceMiddlewareInterceptor(
-        middleware.id,
+        canonicalMiddlewareId,
         interceptor as ResourceMiddlewareInterceptor,
         ownerResourceId,
-        canonicalMiddlewareId,
       );
     } else {
       unknownMiddlewareTypeError.throw();

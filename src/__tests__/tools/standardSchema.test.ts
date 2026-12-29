@@ -160,4 +160,20 @@ describe("standardSchema adapter utilities", () => {
       process.off("unhandledRejection", onUnhandled);
     }
   });
+
+  it("treats falsy runtime issue values as success", () => {
+    const schema = {
+      "~standard": {
+        version: 1,
+        vendor: "falsy-issues",
+        validate: () => ({ value: "ok", issues: null }),
+      },
+    } as unknown as StandardSchemaV1<unknown, string>;
+
+    const adapted = toValidationSchemaFromStandard(schema, (message) =>
+      errors.genericError.new({ message }),
+    );
+
+    expect(adapted.parse("anything")).toBe("ok");
+  });
 });

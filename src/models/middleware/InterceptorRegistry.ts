@@ -22,11 +22,6 @@ type GlobalTaskInterceptorRecord =
     filtered: boolean;
   };
 
-type PerMiddlewareInterceptorRecord<TInterceptor> =
-  InterceptorRecord<TInterceptor> & {
-    targetId: string;
-  };
-
 export type GlobalTaskInterceptorMetadata = {
   source?: RuntimeGlobalTaskInterceptorSource;
   filtered?: boolean;
@@ -69,11 +64,11 @@ export class InterceptorRegistry {
     [];
   private perTaskMiddleware: Map<
     string,
-    PerMiddlewareInterceptorRecord<TaskMiddlewareInterceptor>[]
+    InterceptorRecord<TaskMiddlewareInterceptor>[]
   > = new Map();
   private perResourceMiddleware: Map<
     string,
-    PerMiddlewareInterceptorRecord<ResourceMiddlewareInterceptor>[]
+    InterceptorRecord<ResourceMiddlewareInterceptor>[]
   > = new Map();
 
   #isLocked = false;
@@ -123,7 +118,6 @@ export class InterceptorRegistry {
     middlewareId: string,
     interceptor: TaskMiddlewareInterceptor,
     ownerResourceId?: string,
-    canonicalMiddlewareId: string = middlewareId,
   ): void {
     this.checkLock();
     if (!this.perTaskMiddleware.has(middlewareId)) {
@@ -133,7 +127,6 @@ export class InterceptorRegistry {
       interceptor,
       ownerResourceId,
       name: resolveInterceptorName(interceptor),
-      targetId: canonicalMiddlewareId,
     });
   }
 
@@ -141,7 +134,6 @@ export class InterceptorRegistry {
     middlewareId: string,
     interceptor: ResourceMiddlewareInterceptor,
     ownerResourceId?: string,
-    canonicalMiddlewareId: string = middlewareId,
   ): void {
     this.checkLock();
     if (!this.perResourceMiddleware.has(middlewareId)) {
@@ -151,7 +143,6 @@ export class InterceptorRegistry {
       interceptor,
       ownerResourceId,
       name: resolveInterceptorName(interceptor),
-      targetId: canonicalMiddlewareId,
     });
   }
 
@@ -205,16 +196,13 @@ export class InterceptorRegistry {
   }
 
   private extractPerMiddlewareInspection<TInterceptor>(
-    map: ReadonlyMap<
-      string,
-      readonly PerMiddlewareInterceptorRecord<TInterceptor>[]
-    >,
+    map: ReadonlyMap<string, readonly InterceptorRecord<TInterceptor>[]>,
   ): IRuntimeMiddlewareInterceptorInspection[] {
     const entries: IRuntimeMiddlewareInterceptorInspection[] = [];
-    for (const records of map.values()) {
+    for (const [middlewareId, records] of map.entries()) {
       records.forEach((record, order) => {
         entries.push({
-          middlewareId: record.targetId,
+          middlewareId,
           order,
           ownerResourceId: record.ownerResourceId,
           name: record.name,

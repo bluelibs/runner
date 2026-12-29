@@ -100,7 +100,11 @@ export class RuntimeInspector implements IRuntimeInspector {
 
     const snapshot = this.#interceptorInspector.inspect();
 
-    if (this.#store.isLocked && this.#store.getEventManager().isLocked) {
+    if (
+      this.#store.isLocked &&
+      this.#store.getMiddlewareManager().isLocked &&
+      this.#store.getEventManager().isLocked
+    ) {
       this.#lockedInterceptors = snapshot;
     }
 

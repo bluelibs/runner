@@ -1,4 +1,5 @@
 import { errors, r, resources, run, type definitions } from "../../index";
+import { defineResource } from "../../define";
 import { EventManager, Logger, Store } from "../../models";
 
 describe("run(app, { overrides })", () => {
@@ -122,6 +123,29 @@ describe("run(app, { overrides })", () => {
 
     expect(runtime.getResourceValue(child)).toBe("mock-child");
     expect(await runtime.runTask(leafTask)).toBe("child-overridden-task");
+  });
+
+  it("normalizes function-based register declarations on resource overrides", async () => {
+    const child = r
+      .task("child")
+      .run(async () => "child")
+      .build();
+
+    type AppConfig = { enabled: boolean };
+    const app = defineResource<AppConfig, Promise<string>, {}>({
+      id: "app",
+      register: (config) => (config.enabled ? [child] : []),
+      init: async () => "base",
+    });
+
+    await using runtime = await run(app.with({ enabled: true }), {
+      overrides: [r.override(app, async () => "overridden")],
+    });
+
+    expect(runtime.value).toBe("overridden");
+    expect(Array.isArray(runtime.root.register)).toBe(true);
+    expect(runtime.root.register).toHaveLength(1);
+    expect(await runtime.runTask(child)).toBe("child");
   });
 
   it("follows mode-based override precedence and fails fast on duplicates outside test mode", async () => {

@@ -276,6 +276,12 @@ export class StoreRegistryDefinitionRegistrar {
 
     if (overrideMode !== "override") {
       this.storeOwnedRegistrations(prepared, configForResource as _C);
+    } else {
+      this.ownedRegistrationCompiler.normalizeRegistration(
+        prepared,
+        configForResource as _C,
+        this.getRuntimeMode(),
+      );
     }
     return prepared as AnyResource;
   }

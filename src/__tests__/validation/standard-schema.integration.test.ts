@@ -22,6 +22,7 @@ function makeStandardSchema<TInput, TOutput = TInput>(
       ? {
           jsonSchema: {
             input: () => options.jsonSchema!,
+            output: () => options.jsonSchema!,
           },
         }
       : {}),

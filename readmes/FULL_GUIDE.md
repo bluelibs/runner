@@ -5911,7 +5911,7 @@ const createUser = r
 - `.inputSchema(...)`, `.resultSchema(...)`, `.configSchema(...)`, `.payloadSchema(...)`, and `.dataSchema(...)` all follow this same parse contract.
 - Decorated class shorthand such as `.inputSchema(UserDto)` or `.configSchema(AppConfig)` requires `@Match.Schema()` metadata.
 - Detailed builder-specific examples belong in the task/resource/event/error chapters; this section focuses on the shared schema contract across all of them.
-- External schemas work through either `.parse(input)` (for example Zod or `CheckSchemaLike`) or the zero-dependency **Standard Schema v1** (`"~standard"`) contract (for example Valibot, ArkType, Effect Schema, TypeBox, and Zod v3.24+/v4). Both work across all builder schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`.
+- External schemas work through either `.parse(input)` (for example Zod or `CheckSchemaLike`) or the zero-dependency **Standard Schema v1** (`"~standard"`) contract (for example Valibot, ArkType, and Zod v3.24+/v4; other libraries can provide a Standard Schema adapter). Both work across all builder schema slots, `check(value, schema)`, `Match.infer<typeof schema>`, and `serializer.parse(payload, { schema })`.
 - Standard Schema validation is synchronous: async Standard Schema validators fail fast with a validation error. When Runner adapts a Standard Schema (rather than returning an object that already exposes `.parse()` unchanged), it forwards Standard JSON Schema v1 (`"~standard".jsonSchema.input`) to `.toJSONSchema()` when present.
 
 Minimal custom `CheckSchemaLike` example:
@@ -6162,7 +6162,7 @@ export function getTelemetryTenantId(): string | undefined {
 
 ### Identity Scope
 
-Identity-aware middleware automatically uses the tenant keyspace when identity context exists, even when you omit `identityScope`.
+Identity-aware middleware automatically uses the tenant keyspace when an identity with a `tenantId` is active, even when you omit `identityScope`.
 That means `cache`, `rateLimit`, `debounce`, `throttle`, and `concurrency` prefix their internal keys with `<tenantId>:` by default whenever a tenant identity is active.
 
 This is the "partition state" part of the story. It affects middleware-managed buckets and keys, not whether a task is allowed to run.
@@ -6170,7 +6170,7 @@ This is the "partition state" part of the story. It affects middleware-managed b
 - Use `identity.provide({ tenantId }, fn)` at HTTP, RPC, queue, or job ingress.
 - Use `identity.require()` or `identity.use()` when running without an identity would be a correctness bug.
 - `identity.require()` does not validate optional fields such as `userId` or `roles` on the built-in identity context. Prefer `middleware.task.identityChecker` or `subtree({ tasks: { identity: ... } })` when access rules depend on the active user, or use a custom identity context when you want those fields required as part of the identity contract itself.
-- Omit `identityScope` to use the default opportunistic tenant partitioning: keys are prefixed with `<tenantId>:` when identity exists, and fall back to the shared unscoped keyspace (fail open) when identity is absent. For fail-closed multi-tenant isolation, configure `{ tenant: true }` or enforce it at the subtree boundary with `subtree({ middleware: { identityScope: { tenant: true } } })`.
+- Omit `identityScope` to use the default opportunistic tenant partitioning: keys are prefixed with `<tenantId>:` when a tenant ID exists, and fall back to the shared unscoped keyspace (fail open) when the identity or `tenantId` is absent. Identity-scoped middleware can fail closed with `{ tenant: true }`; for a subtree-wide task gate, add `subtree({ tasks: { identity: {} } })`.
 - Use `identityScope: { tenant: false }` when middleware state should stay global across all identities, even if tenant context exists.
 - Use `identityScope: { tenant: true }` when middleware correctness depends on `tenantId` being present and tenant-only partitioning is enough.
 - Use `identityScope: { tenant: true, user: true }` when middleware correctness depends on both `tenantId` and `userId`, and you want strict per-user isolation as `<tenantId>:<userId>:...`.
@@ -6185,7 +6185,7 @@ This is the "partition state" part of the story. It affects middleware-managed b
 
 Quick choice guide:
 
-- Omit `identityScope` for the default automatic tenant scope that activates only when identity exists.
+- Omit `identityScope` for the default automatic tenant scope that activates only when an identity with a `tenantId` exists.
 - Use `{ tenant: false }` when middleware-managed state must stay shared across tenants and users.
 - Use `{ tenant: true }` when the task must run inside a tenant and tenant-only isolation is enough.
 - Use `{ tenant: true, user: true }` when the task must run inside a tenant and each user needs a separate middleware bucket.
