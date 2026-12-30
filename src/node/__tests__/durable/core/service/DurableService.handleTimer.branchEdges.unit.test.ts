@@ -108,18 +108,7 @@ describe("durable: DurableService.handleTimer branch edges", () => {
       taskExecutor: createTaskExecutor({ [task.id]: async () => "ok" }),
     });
 
-    const rescheduleSpy = jest
-      .spyOn(
-        (
-          service as unknown as {
-            scheduleManager: {
-              reschedule: (schedule: Schedule) => Promise<void>;
-            };
-          }
-        ).scheduleManager,
-        "reschedule",
-      )
-      .mockResolvedValue(undefined);
+    const rescheduleSpy = jest.spyOn(store, "saveScheduleWithTimer");
 
     const schedule: Schedule = {
       id: "s1",

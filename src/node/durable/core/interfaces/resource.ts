@@ -137,6 +137,7 @@ export interface IDurableResource extends Pick<
   | "wait"
   | "schedule"
   | "ensureSchedule"
+  | "reconcileSchedules"
   | "pauseSchedule"
   | "resumeSchedule"
   | "getSchedule"

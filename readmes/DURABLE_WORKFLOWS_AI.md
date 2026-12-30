@@ -353,6 +353,15 @@ Use `CronParser.isValid(expression, timezone)` and
 `CronParser.getNextRun(expression, from, timezone)` to validate and preview
 operator input before creating or updating a schedule.
 
+Resource `schedules` lists reconcile at startup. Removal stops future runs and
+preserves past executions. Keep `schedules: []` to retire the last declaration,
+or set `scheduleReconciliation: { prune: false }` to keep omitted schedules.
+For a deploy job, `durableRuntime.reconcileSchedules({ owner, schedules })`
+applies by default. Use `mode: "preview"` to see the plan. Supply
+`availableWorkflows` to validate all surviving active schedules against the
+planned fleet's exact workflow keys and versions.
+[Deployment-Owned Schedules](DURABLE_WORKFLOWS.md#deployment-owned-schedules)
+
 ### Durable Workflows Studio
 
 The [Durable Workflows Studio example](../examples/durable-workflows-studio/README.md)
@@ -585,25 +594,16 @@ For non-overlapping: use `d.sleep()` at end of workflow.
 
 ### Bootstrap Pattern
 
-Call `ensureSchedule` at app startup — safe to call repeatedly:
+Declare code-owned schedules on the resource. Reconciliation applies them when the runtime boots.
 
 ```ts
-const bootstrap = r
-  .resource("bootstrap")
-  .dependencies({ durable })
-  .init(async (_, { durable }) => {
-    await durable.ensureSchedule(
-      dailyCleanup,
-      {},
-      { id: "daily-cleanup", cron: "0 3 * * *", timezone: "UTC" },
-    );
-    await durable.ensureSchedule(
-      healthCheck,
-      { endpoints: ["api", "db"] },
-      { id: "health-check", interval: 30_000 },
-    );
-  })
-  .build();
+const durableRegistration = durable.with({
+  redis: { url: process.env.REDIS_URL! },
+  schedules: [
+    { id: "daily-cleanup", task: dailyCleanup, input: {}, cron: "0 3 * * *", timezone: "UTC" },
+    { id: "health-check", task: healthCheck, input: { endpoints: ["api", "db"] }, interval: 30_000 },
+  ],
+});
 ```
 
 ## Production Setup
@@ -656,10 +656,11 @@ fails fast at startup if that contract is missing.
 
 ### Redis Streams Dispatch
 
+- Omit `queue` or set `queue.enabled: false` to execute workflow attempts locally. A queue configured with `url` and no `transport` uses RabbitMQ.
 - Select `queue: { transport: "redis-streams", consume: true }` with `redisWorkflow`. The store Redis URL is used unless the queue has its own `url`.
 - With `postgresWorkflow`, also set `queue.url` to the Redis endpoint. PostgreSQL still owns workflow state, timers, and its native result notifications.
 - Redis 6.2+ is required. Each worker consumes one delivery at a time and renews active delivery claims. Abandoned entries are reclaimed after `queue.visibilityTimeoutMs`, a positive integer in milliseconds (default 30000). Use an exclusive stream key for each durable namespace.
-- Omit `consume` on submit-only replicas. Existing queue configs default to RabbitMQ.
+- Omit `consume` on submit-only replicas.
 
 ## SQL Backends (`sqliteWorkflow` & `postgresWorkflow`)
 

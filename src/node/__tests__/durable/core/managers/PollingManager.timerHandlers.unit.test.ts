@@ -8,6 +8,7 @@ import {
 } from "../../../../durable/core/managers/PollingManager.timerHandlers";
 import { createSignalWaiterSortKey } from "../../../../durable/core/signalWaiters";
 import { TaskRegistry } from "../../../../durable/core/managers/TaskRegistry";
+import { ScheduleManager } from "../../../../durable/core/managers/ScheduleManager";
 import { ExecutionStatus, TimerType } from "../../../../durable/core/types";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
 
@@ -675,14 +676,13 @@ describe("durable: PollingManager timer handlers (unit)", () => {
   it("handles scheduled task timers when the schedule is missing, stale, or turned off mid-flight", async () => {
     const createParams = (store: MemoryStore) => {
       const taskRegistry = new TaskRegistry();
-      const scheduleManager = {
-        reschedule: jest.fn(async () => undefined),
-      } as never;
+      const scheduleManager = new ScheduleManager(store, taskRegistry);
+      const saveScheduleWithTimer = jest.spyOn(store, "saveScheduleWithTimer");
 
       return {
-        store,
         taskRegistry,
         scheduleManager,
+        saveScheduleWithTimer,
         kickoffExecution: jest.fn(async () => undefined),
         persistTaskTimerExecution: jest.fn(async () => "e-scheduled"),
         assertTimerClaimIsStillOwned: jest.fn(),
@@ -787,7 +787,7 @@ describe("durable: PollingManager timer handlers (unit)", () => {
       inactiveAfterKickoffParams.persistTaskTimerExecution,
     ).toHaveBeenCalled();
     expect(
-      (inactiveAfterKickoffParams.scheduleManager as any).reschedule,
+      inactiveAfterKickoffParams.saveScheduleWithTimer,
     ).not.toHaveBeenCalled();
   });
 });

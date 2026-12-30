@@ -15,8 +15,20 @@ import type { ExecutionStatus, Schedule } from "../types";
 import type { DurableAuditEmitter } from "../audit";
 import type { Logger } from "../../../../models/Logger";
 import type { DurableTimerConfig } from "./timers";
+import type {
+  ReconcileSchedulesOptions,
+  ReconcileSchedulesResult,
+  ScheduleReconciliationConfig,
+} from "./scheduleReconciliation";
 
 export type { DurableTimerConfig } from "./timers";
+export type {
+  ReconcileSchedulesOptions,
+  ReconcileSchedulesResult,
+  ScheduleMissingWorkflow,
+  ScheduleReconciliationConfig,
+  ScheduledWorkflowIdentity,
+} from "./scheduleReconciliation";
 
 /** Custom executors receive inputs parsed by the task's declared input schema. */
 export interface ITaskExecutor {
@@ -236,7 +248,10 @@ export interface DurableServiceConfig {
      */
     maxContinuationDepth?: number;
   };
-  schedules?: ScheduleConfig[];
+  /** Desired recurring schedules reconciled at startup. Use an empty list to retire the owner's last schedules. */
+  schedules?: readonly ScheduleConfig<any>[];
+  /** Ownership, pruning, and fleet validation for the startup schedule list. */
+  scheduleReconciliation?: ScheduleReconciliationConfig;
   tasks?: Array<ITask<any, Promise<any>, any, any, any, any>>;
 }
 
@@ -482,6 +497,11 @@ export interface IDurableService {
     input: unknown,
     options: EnsureScheduleOptions & { id: string },
   ): Promise<string>;
+
+  /** Previews or applies a deployment's complete list of managed recurring schedules. */
+  reconcileSchedules?(
+    options: ReconcileSchedulesOptions,
+  ): Promise<ReconcileSchedulesResult>;
 
   /**
    * Recover incomplete executions and report which ones were resumed, skipped,
