@@ -401,6 +401,9 @@ export async function persistTaskTimerExecution(params: {
   const executionId = `timer:${timerExecutionKey}`;
   const execution: Execution<unknown, unknown> = {
     id: executionId,
+    ...(params.timer.priority === undefined
+      ? {}
+      : { priority: params.timer.priority }),
     workflowKey: params.workflowKey,
     ...(params.timer.workflowVersion === undefined
       ? {}

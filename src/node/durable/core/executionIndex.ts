@@ -31,6 +31,9 @@ export function toDurableExecutionState(
   return {
     id: execution.id,
     workflowKey: execution.workflowKey,
+    ...(execution.priority === undefined
+      ? {}
+      : { priority: execution.priority }),
     ...(execution.workflowVersion === undefined
       ? {}
       : { workflowVersion: execution.workflowVersion }),

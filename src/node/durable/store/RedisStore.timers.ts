@@ -10,6 +10,7 @@ import {
   type Timer,
 } from "../core/types";
 import { parseSleepState } from "../core/utils";
+import { compareReadyTimers } from "../core/timerPriority";
 import {
   executionIndexArgs,
   writeExecutionIndexScript,
@@ -69,6 +70,19 @@ export async function createTimer(
   runtime: RedisStoreRuntime,
   timer: Timer,
 ): Promise<void> {
+  let effectiveTimer = timer;
+  if (timer.executionId !== undefined && timer.priority === undefined) {
+    const rawExecution = await runtime.redis.get(
+      runtime.executionKey(timer.executionId),
+    );
+    if (typeof rawExecution === "string") {
+      const executionPriority =
+        runtime.serializer.parse<Execution>(rawExecution).priority;
+      if (executionPriority !== undefined) {
+        effectiveTimer = { ...timer, priority: executionPriority };
+      }
+    }
+  }
   await runtime.redis.eval(
     `
       redis.call("hset", KEYS[1], ARGV[1], ARGV[2])
@@ -80,7 +94,7 @@ export async function createTimer(
     runtime.timersKey(),
     runtime.timersScheduleKey(),
     timer.id,
-    runtime.serializer.stringify(timer),
+    runtime.serializer.stringify(effectiveTimer),
     timer.fireAt.getTime(),
     timer.executionId === undefined
       ? ""
@@ -112,7 +126,7 @@ export async function getReadyTimers(
   return parsePendingTimerPayloads(
     runtime,
     results.map(([, result]) => result),
-  );
+  ).sort(compareReadyTimers);
 }
 
 export async function claimReadyTimers(
@@ -141,12 +155,13 @@ export async function claimReadyTimers(
       local scanBatch = tonumber(ARGV[6]) or limit
       local claimKeyPrefix = ARGV[7]
       local pendingStatus = ARGV[8]
-      local claimed = {}
       local offset = 0
       local scanned = 0
       local maxScanned = math.max(limit * 20, 1000)
+      local candidates = {}
+      local staleIds = {}
 
-      while #claimed < limit and scanned < maxScanned do
+      while scanned < maxScanned do
         local timerIds = redis.call(
           "zrangebyscore",
           KEYS[1],
@@ -162,54 +177,82 @@ export async function claimReadyTimers(
         end
 
         scanned = scanned + #timerIds
-        local removed = 0
-        local claimKeys = {}
+        local payloads = redis.call("hmget", KEYS[2], unpack(timerIds))
         for index, timerId in ipairs(timerIds) do
-          claimKeys[index] = claimKeyPrefix .. timerId
-        end
-        local existingClaims = redis.call("mget", unpack(claimKeys))
+          local current = payloads[index]
+          if current then
+            local okTimer, timer = pcall(cjson.decode, current)
+            if not okTimer then
+              return "__error__:Corrupted durable timer payload"
+            end
 
-        for index, timerId in ipairs(timerIds) do
-          if #claimed >= limit then
-            break
+            local fireAt = timer.fireAt
+            if type(fireAt) ~= "table" or fireAt.__type ~= "Date" or type(fireAt.value) ~= "string" then
+              return "__error__:Corrupted durable timer payload"
+            end
+
+            if timer.status ~= pendingStatus then
+              table.insert(staleIds, timerId)
+            elseif fireAt.value <= nowIso then
+              table.insert(candidates, {
+                timerId = timerId,
+                priority = tonumber(timer.priority) or 0,
+                fireAt = fireAt.value,
+              })
+            end
+          else
+            table.insert(staleIds, timerId)
           end
+        end
 
-          if existingClaims[index] == false then
-            local claimKey = claimKeys[index]
-            if redis.call("set", claimKey, workerId, "PX", ttlMs, "NX") then
-              local current = redis.call("hget", KEYS[2], timerId)
-              if current then
-                local okTimer, timer = pcall(cjson.decode, current)
-                if not okTimer then
-                  redis.call("del", claimKey)
-                  return "__error__:Corrupted durable timer payload"
-                end
+        offset = offset + #timerIds
+      end
 
-                local fireAt = timer.fireAt
-                if type(fireAt) ~= "table" or fireAt.__type ~= "Date" or type(fireAt.value) ~= "string" then
-                  redis.call("del", claimKey)
-                  return "__error__:Corrupted durable timer payload"
-                end
+      for _, timerId in ipairs(staleIds) do
+        redis.call("zrem", KEYS[1], timerId)
+      end
 
-                if timer.status == pendingStatus and fireAt.value <= nowIso then
-                  table.insert(claimed, current)
-                else
-                  redis.call("del", claimKey)
-                  if timer.status ~= pendingStatus then
-                    redis.call("zrem", KEYS[1], timerId)
-                    removed = removed + 1
-                  end
-                end
-              else
-                redis.call("del", claimKey)
-                redis.call("zrem", KEYS[1], timerId)
-                removed = removed + 1
+      table.sort(candidates, function(a, b)
+        if a.priority ~= b.priority then return a.priority > b.priority end
+        if a.fireAt ~= b.fireAt then return a.fireAt < b.fireAt end
+        return a.timerId < b.timerId
+      end)
+
+      local claimed = {}
+      for _, candidate in ipairs(candidates) do
+        if #claimed >= limit then
+          break
+        end
+
+        local claimKey = claimKeyPrefix .. candidate.timerId
+        if redis.call("set", claimKey, workerId, "PX", ttlMs, "NX") then
+          local current = redis.call("hget", KEYS[2], candidate.timerId)
+          if current then
+            local okTimer, timer = pcall(cjson.decode, current)
+            if not okTimer then
+              redis.call("del", claimKey)
+              return "__error__:Corrupted durable timer payload"
+            end
+
+            local fireAt = timer.fireAt
+            if type(fireAt) ~= "table" or fireAt.__type ~= "Date" or type(fireAt.value) ~= "string" then
+              redis.call("del", claimKey)
+              return "__error__:Corrupted durable timer payload"
+            end
+
+            if timer.status == pendingStatus and fireAt.value <= nowIso then
+              table.insert(claimed, current)
+            else
+              redis.call("del", claimKey)
+              if timer.status ~= pendingStatus then
+                redis.call("zrem", KEYS[1], candidate.timerId)
               end
             end
+          else
+            redis.call("del", claimKey)
+            redis.call("zrem", KEYS[1], candidate.timerId)
           end
         end
-
-        offset = offset + #timerIds - removed
       end
 
       return claimed

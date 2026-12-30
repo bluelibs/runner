@@ -14,7 +14,7 @@ import {
   type Schedule,
   type Timer,
 } from "../types";
-import { createExecutionId } from "../utils";
+import { assertExecutionPriority, createExecutionId } from "../utils";
 import { withScheduleLock } from "./scheduleLock";
 import {
   assertScheduleOwner,
@@ -127,6 +127,7 @@ export class ScheduleManager {
     }
 
     const delay = options.delay ?? 0;
+    assertExecutionPriority(options.priority);
     const fireAt =
       options.at ??
       new Date((this.store.getWorkflowTime?.() ?? Date.now()) + delay);
@@ -138,6 +139,7 @@ export class ScheduleManager {
       type: TimerType.Scheduled,
       fireAt,
       status: TimerStatus.Pending,
+      ...(options.priority === undefined ? {} : { priority: options.priority }),
     });
 
     return id;
@@ -160,12 +162,14 @@ export class ScheduleManager {
     options: EnsureScheduleOptions,
     existing?: Schedule | null,
   ): Schedule {
+    assertExecutionPriority(options.priority);
     const updatedAt = new Date(this.store.getWorkflowTime?.() ?? Date.now());
     return {
       ...existing,
       ...target,
       id,
       input,
+      ...(options.priority === undefined ? {} : { priority: options.priority }),
       type: options.cron ? ScheduleType.Cron : ScheduleType.Interval,
       pattern: options.cron ?? String(options.interval),
       timezone: options.cron ? options.timezone : undefined,
@@ -220,6 +224,7 @@ export class ScheduleManager {
         existing.status === ScheduleStatus.Active &&
         existing.workflowKey === desired.workflowKey &&
         existing.workflowVersion === desired.workflowVersion &&
+        (existing.priority ?? 0) === (desired.priority ?? 0) &&
         existing.type === schedule.type &&
         existing.pattern === schedule.pattern &&
         existing.timezone === schedule.timezone

@@ -51,6 +51,8 @@ export interface CronScheduleOptions {
   id?: string;
   cron: string;
   timezone?: string;
+  /** Higher integers are prioritized; defaults to `0`. */
+  priority?: number;
   at?: never;
   delay?: never;
   interval?: never;
@@ -59,6 +61,8 @@ export interface CronScheduleOptions {
 export interface IntervalScheduleOptions {
   id?: string;
   interval: number;
+  /** Higher integers are prioritized; defaults to `0`. */
+  priority?: number;
   at?: never;
   delay?: never;
   cron?: never;
@@ -69,6 +73,8 @@ export interface OneTimeScheduleOptions {
   id?: string;
   at?: Date;
   delay?: number;
+  /** Higher integers are prioritized; defaults to `0`. */
+  priority?: number;
   cron?: never;
   interval?: never;
   timezone?: never;
@@ -80,6 +86,8 @@ export type RecurringScheduleConfig<TInput = unknown> =
       task: ITask<TInput, Promise<any>, any, any, any, any> | string;
       cron: string;
       timezone?: string;
+      /** Higher integers are prioritized; defaults to `0`. */
+      priority?: number;
       interval?: never;
       input: TInput;
     }
@@ -87,6 +95,8 @@ export type RecurringScheduleConfig<TInput = unknown> =
       id: string;
       task: ITask<TInput, Promise<any>, any, any, any, any> | string;
       interval: number;
+      /** Higher integers are prioritized; defaults to `0`. */
+      priority?: number;
       cron?: never;
       input: TInput;
     };
@@ -105,6 +115,7 @@ export type EnsureScheduleOptions =
 export type UpdateScheduleOptions =
   | {
       input?: unknown;
+      priority?: number;
       cron?: never;
       interval?: never;
       timezone?: never;
@@ -112,6 +123,7 @@ export type UpdateScheduleOptions =
   | {
       cron: string;
       timezone?: string;
+      priority?: number;
       interval?: never;
       input?: unknown;
     }
@@ -119,6 +131,7 @@ export type UpdateScheduleOptions =
       interval: number;
       cron?: never;
       timezone?: never;
+      priority?: number;
       input?: unknown;
     };
 
@@ -259,6 +272,10 @@ export interface ExecuteOptions {
   /** Overrides successful execution history retention. */
   retention?: ExecutionRetention;
   timeout?: number;
+  /**
+   * Scheduling priority. Higher integers are claimed before lower integers;
+   * defaults to `0`. Must be a safe integer.
+   */
   priority?: number;
   /**
    * Optional parent execution linkage for nested durable workflow starts.

@@ -299,7 +299,7 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
     ).rejects.toThrow("Failed to atomically commit sleep timer 't1'");
   });
 
-  it("batches claim checks with MGET and caps scanBatch at 250", async () => {
+  it("batches ready-timer reads with HMGET and caps scanBatch at 250", async () => {
     const { redisMock, store } = harness;
     redisMock.eval.mockResolvedValueOnce([]);
 
@@ -313,7 +313,7 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
     ).resolves.toEqual([]);
 
     expect(redisMock.eval).toHaveBeenCalledWith(
-      expect.stringContaining('"mget"'),
+      expect.stringContaining('"hmget"'),
       2,
       "durable:timers_schedule",
       "durable:timers",
@@ -325,6 +325,9 @@ describe("durable: RedisStore timer efficiency and EVALSHA (mock)", () => {
       "250",
       "durable:timer:claim:",
       "pending",
+    );
+    expect(redisMock.eval.mock.calls[0]?.[0]).toEqual(
+      expect.stringContaining("table.sort(candidates, function(a, b)"),
     );
     expect(new RedisStore({ redis: redisMock })).toBeDefined();
   });

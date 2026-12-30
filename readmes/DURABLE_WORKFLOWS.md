@@ -483,6 +483,7 @@ const executionId = await durable.start(task, input);
 const executionId = await durable.start(task, input, {
   timeout: 300_000, // Workflow runtime timeout
   idempotencyKey: "order-123", // Deduplicate starts
+  priority: 10, // Higher integers are scheduled first
 });
 
 // Start and wait for completion
@@ -515,6 +516,13 @@ const rerunWithInputId = await durable.restartExecution(executionId, {
 // Read live typed workflow state (undefined until first set; throws for unknown id)
 const state = await durable.getState<Counter>(executionId);
 ```
+
+`priority` is an optional safe integer; negative values are allowed, omitted
+means `0`, and larger values are scheduled first. It orders store-coordinated
+ready work such as timers, retries, and saturated admission retries before they
+are claimed. It never preempts a running attempt, and queue transports keep
+their own delivery order. The same option is available on child workflows and
+schedules; a schedule propagates its priority to every execution it starts.
 
 Once the durable runtime enters `cooldown()`, new top-level `start(...)` and
 `startAndWait(...)`, `signal(...)`, and background durable ownership all stop
@@ -550,6 +558,7 @@ await durable.ensureSchedule(task, input, {
   id: "daily-cleanup",
   cron: "0 3 * * *",
   timezone: "UTC",
+  priority: 10,
 });
 
 // Recurring interval
@@ -566,6 +575,7 @@ const schedules = await durable.listSchedules();
 await durable.updateSchedule("daily-cleanup", {
   cron: "0 4 * * *",
   timezone: "UTC",
+  priority: 5,
 });
 await durable.removeSchedule("daily-cleanup");
 
@@ -1266,6 +1276,7 @@ const durableRegistration = durable.with({
       input: undefined,
       cron: "0 9 * * *",
       timezone: "UTC",
+      priority: 10,
     },
   ],
 });

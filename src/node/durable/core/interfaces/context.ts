@@ -67,7 +67,7 @@ export interface WaitForExecutionOptions {
 export interface WorkflowOptions {
   /** Optional workflow runtime timeout forwarded to the child execution. */
   timeout?: number;
-  /** Optional execution priority forwarded to the child start path. */
+  /** Higher integers are prioritized; defaults to `0`. */
   priority?: number;
   /**
    * Optional explicit idempotency key override.

@@ -22,6 +22,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Execution waiter modules: dependent workflow completion, including continuation-following waits.
 - Continuation/workflow-state modules: successor creation and execution-owned typed state.
 - Timer/scheduling modules: bounded claim polling (`MGET` claim pre-check in Redis, single-statement auto-commit SQL ops when unowned), atomic `commitSleepTimer`, and recurring schedule state.
+- Ready-timer claims order by timer priority descending, then `fireAt` and id. Timers created for an execution inherit its priority; schedule timers carry the schedule's priority. Missing priority is `0`.
 - `memory-store/runtime.ts`, `shared.ts`, and `snapshot.ts`: maps, cloning, durable mutation hooks, and restoration.
 - `memory-store/IndexedExecutions.ts` and `OrderedKeys.ts`: write-through query indexes.
 - `ownership.ts` scopes store calls without bypassing subclass hooks; backend runtimes own separate async-local ownership. `RedisStore.ownership.ts` checks the lease inside each mutation script; memory checks synchronously inside mutation permits.

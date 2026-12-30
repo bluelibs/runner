@@ -12,6 +12,7 @@ This release includes all changes from 6.12.0. If upgrading from 6.11, review th
 - Add `run(app, { overrides: [...] })` to apply `r.override(...)` definitions at the root resource without wrapping `app` in a throwaway parent resource, preserving canonical IDs, root `isolate.exports`, and `runtime.value` under existing override validation and mode-based precedence rules.
 - Add zero-dependency Standard Schema v1 (`"~standard"`) support (for example Valibot, ArkType, and Zod v3.24+/v4) across all Runner schema slots (`.inputSchema()`, `.resultSchema()`, `.configSchema()`, `.payloadSchema()`, `.dataSchema()`), `check()`, `Match.infer`, and `Serializer.parse()` / `Serializer.deserialize()`, with fail-fast rejection for async validators and optional Standard JSON Schema v1 forwarding to `toJSONSchema()`.
 - Add `runtime.inspect().interceptors()` returning a deeply frozen, cached-after-lock operator view of active runtime interceptors (`globalTasks`, `globalResources`, `perTask`, `perTaskMiddleware`, `perResourceMiddleware`, `eventEmissions`, `hookExecutions`) with wrapping order, canonical installing resource ID for resource-injected managers, optional function name, and `taskRunner.intercept(..., { when })` filter flag.
+- Add optional safe-integer priority to durable workflows, child workflows, and schedules. Higher values are claimed first (negative values allowed; omitted means `0`) when ready timers are selected; schedules propagate their priority to executions. Priority never preempts an active attempt.
 
 ### Fixes
 

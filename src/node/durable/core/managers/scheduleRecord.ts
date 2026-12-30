@@ -13,7 +13,7 @@ import {
 import type { IDurableStore } from "../interfaces/store";
 import type { UpdateScheduleOptions } from "../interfaces/service";
 import { CronParser } from "../CronParser";
-import { createExecutionId } from "../utils";
+import { assertExecutionPriority, createExecutionId } from "../utils";
 
 const managedTimerPrefix = "managed-sched:";
 
@@ -102,6 +102,7 @@ export async function saveScheduleWithTimer(
       ? {}
       : { workflowVersion: schedule.workflowVersion }),
     input: schedule.input,
+    ...(schedule.priority === undefined ? {} : { priority: schedule.priority }),
     type: TimerType.Scheduled,
     fireAt: nextRun,
     status: TimerStatus.Pending,
@@ -182,10 +183,21 @@ export async function updateSchedule(
     updates,
     "timezone",
   );
+  const hasPriorityUpdate = Object.prototype.hasOwnProperty.call(
+    updates,
+    "priority",
+  );
+  if (hasPriorityUpdate) {
+    assertExecutionPriority(updates.priority);
+  }
   assertValidScheduleUpdate(updates, hasTimezoneUpdate);
 
   const { type, pattern, timezone } = resolveUpdatedCadence(existing, updates);
   const input = hasInputUpdate ? updates.input : existing.input;
+  const priority = hasPriorityUpdate
+    ? (updates.priority ?? 0)
+    : existing.priority;
+  const priorityFields = priority === undefined ? {} : { priority };
   const updatedAt = new Date(store.getWorkflowTime?.() ?? Date.now());
   const cadenceChanged =
     type !== existing.type ||
@@ -197,6 +209,7 @@ export async function updateSchedule(
     pattern,
     timezone,
     input,
+    ...priorityFields,
     updatedAt,
   };
 
@@ -216,6 +229,7 @@ export async function updateSchedule(
       pattern,
       timezone,
       input,
+      ...priorityFields,
       updatedAt,
     });
     return;
@@ -250,6 +264,7 @@ export async function updateSchedule(
     pattern,
     timezone,
     input,
+    ...priorityFields,
     updatedAt,
   });
 }

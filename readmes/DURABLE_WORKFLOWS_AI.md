@@ -269,6 +269,7 @@ const executionId = await durableRuntime.start(task, input);
 const executionId = await durableRuntime.start(task, input, {
   timeout: 300_000, // Workflow runtime timeout
   idempotencyKey: "order-123", // Deduplicate starts
+  priority: 10, // Higher integers are scheduled first
 });
 
 // Start and wait
@@ -303,6 +304,12 @@ const rerunWithInputId = await durableRuntime.restartExecution(executionId, {
 const state = await durableRuntime.getState<Counter>(executionId);
 ```
 
+`priority` is an optional safe integer (negative values allowed, default `0`);
+larger values are scheduled first when the store claims ready durable timers.
+It does not preempt a running attempt and does not reorder external queue
+transport deliveries. Child workflows and schedules accept the same option,
+and a schedule propagates its priority to the executions it starts.
+
 After `cooldown()` starts, new top-level `start(...)`, `startAndWait(...)`, and
 `signal(...)` calls reject, and background durable ownership stops taking new
 work. Already-admitted executions can still be observed with `wait(...)`, and
@@ -327,6 +334,7 @@ await durableRuntime.ensureSchedule(task, input, {
   id: "daily-report",
   cron: "0 9 * * *", // 9am daily
   timezone: "UTC",
+  priority: 10,
 });
 
 // Recurring interval
