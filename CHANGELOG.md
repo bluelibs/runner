@@ -33,8 +33,9 @@ This release includes all changes from 6.12.0. If upgrading from 6.11, review th
 
 ### Verification
 
-- Node 22 `npm run qa` passed: 6,328 tests, zero failures, plus lint, typecheck, builds, entry points, consumer bundles, benchmark-comparator tests, and documentation-generator tests.
-- Built and inspected the 6.13.0 npm tarball (873 entries): package version, exports, built entry points, declarations, and materialized skill references were present.
+- Node 22 `npm run qa` passed: 6,338 tests, zero failures, plus lint, typecheck, builds, entry points, consumer bundles, benchmark-comparator tests, and documentation-generator tests.
+- PostgreSQL 15 real integration passed the SQL store contract, including priority-first ready-timer claims.
+- Built and inspected the 6.13.0 npm tarball (874 entries): package version, exports, built entry points, declarations, and materialized skill references were present.
 
 ## 6.12.0
 
