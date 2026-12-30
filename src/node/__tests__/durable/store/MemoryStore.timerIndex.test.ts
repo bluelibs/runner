@@ -138,6 +138,13 @@ describe("durable: MemoryStore timer index and bounded claims", () => {
       visited.push(key);
     });
     expect(visited).toEqual(["a", "b"]);
+
+    const stopped: string[] = [];
+    keys.forEachUpTo("c", (key) => {
+      stopped.push(key);
+      return false;
+    });
+    expect(stopped).toEqual(["a"]);
   });
 
   it("skips already-claimed timers and stops at limit in claimReadyTimers", async () => {
