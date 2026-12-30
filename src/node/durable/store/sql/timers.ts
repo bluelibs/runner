@@ -60,7 +60,23 @@ export async function createTimer(
   timer: Timer,
 ): Promise<void> {
   await runtime.withSingleWrite(async (exec) => {
-    await upsertTimerInTx(runtime, exec, timer);
+    let effectiveTimer = timer;
+    if (timer.executionId !== undefined && timer.priority === undefined) {
+      const row = await exec.get<{ payload: string }>(
+        `SELECT payload FROM runner_durable_executions
+         WHERE namespace = ? AND id = ?`,
+        [runtime.namespace, timer.executionId],
+      );
+      if (row) {
+        const executionPriority = runtime.parse<Execution>(
+          row.payload,
+        ).priority;
+        if (executionPriority !== undefined) {
+          effectiveTimer = { ...timer, priority: executionPriority };
+        }
+      }
+    }
+    await upsertTimerInTx(runtime, exec, effectiveTimer);
   });
 }
 
@@ -69,10 +85,14 @@ export async function getReadyTimers(
   now: Date = new Date(),
 ): Promise<Timer[]> {
   return runtime.withRead(async (exec) => {
+    const priorityOrder =
+      exec.dialect === "sqlite"
+        ? "COALESCE(json_extract(t.payload, '$.priority'), 0)"
+        : "COALESCE((t.payload::jsonb ->> 'priority')::bigint, 0)";
     const rows = await exec.all<{ payload: string }>(
-      `SELECT payload FROM runner_durable_timers
-       WHERE namespace = ? AND status = ? AND fire_at_ms <= ?
-       ORDER BY fire_at_ms ASC, id ASC`,
+      `SELECT t.payload FROM runner_durable_timers t
+       WHERE t.namespace = ? AND t.status = ? AND t.fire_at_ms <= ?
+       ORDER BY ${priorityOrder} DESC, t.fire_at_ms ASC, t.id ASC`,
       [runtime.namespace, TimerStatus.Pending, now.getTime()],
     );
     return rows.map((row) => runtime.parse<Timer>(row.payload));
@@ -142,6 +162,10 @@ export async function claimReadyTimers(
     const nowClock = nowMsSql(tx.dialect);
     const skipLocked =
       tx.dialect === "postgres" ? " FOR UPDATE OF t SKIP LOCKED" : "";
+    const priorityOrder =
+      tx.dialect === "sqlite"
+        ? "COALESCE(json_extract(t.payload, '$.priority'), 0)"
+        : "COALESCE((t.payload::jsonb ->> 'priority')::bigint, 0)";
     const rows = await tx.all<{ id: string; payload: string }>(
       `SELECT t.id, t.payload FROM runner_durable_timers t
        LEFT JOIN runner_durable_locks l
@@ -149,7 +173,7 @@ export async function claimReadyTimers(
         AND l.resource = ('timer:claim:' || t.id)
         AND l.expires_at_ms > ${nowClock.expr}
        WHERE t.namespace = ? AND t.status = ? AND t.fire_at_ms <= ? AND l.resource IS NULL
-       ORDER BY t.fire_at_ms ASC, t.id ASC
+       ORDER BY ${priorityOrder} DESC, t.fire_at_ms ASC, t.id ASC
        LIMIT ?${skipLocked}`,
       [
         ...nowClock.params,

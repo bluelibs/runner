@@ -66,6 +66,10 @@ function createSqliteBackedPgPool(
         "id INTEGER PRIMARY KEY AUTOINCREMENT",
       )
       .replace(
+        /COALESCE\(\(t\.payload::jsonb ->> 'priority'\)::bigint, 0\)/g,
+        "COALESCE(json_extract(t.payload, '$.priority'), 0)",
+      )
+      .replace(
         /ORDER BY id ASC OFFSET \?/g,
         "ORDER BY id ASC LIMIT -1 OFFSET ?",
       );

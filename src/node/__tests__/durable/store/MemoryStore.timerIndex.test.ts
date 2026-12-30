@@ -1,9 +1,12 @@
 import { MemoryStore } from "../../../durable/store/MemoryStore";
 import { IndexedTimers } from "../../../durable/store/memory-store/IndexedTimers";
 import { OrderedKeys } from "../../../durable/store/memory-store/OrderedKeys";
+import { compareReadyTimers } from "../../../durable/core/timerPriority";
 import {
+  ExecutionStatus,
   TimerStatus,
   TimerType,
+  type Execution,
   type Timer,
 } from "../../../durable/core/types";
 
@@ -14,6 +17,20 @@ function makeTimer(id: string, fireAtMs: number, executionId?: string): Timer {
     fireAt: new Date(fireAtMs),
     status: TimerStatus.Pending,
     ...(executionId ? { executionId } : {}),
+  };
+}
+
+function makeExecution(id: string, priority?: number): Execution {
+  return {
+    id,
+    workflowKey: "wf.timer-priority",
+    input: undefined,
+    status: ExecutionStatus.Pending,
+    attempt: 1,
+    maxAttempts: 3,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 
@@ -51,6 +68,23 @@ describe("durable: MemoryStore timer index and bounded claims", () => {
       "pos-b",
       "max",
     ]);
+  });
+
+  it("compares identical priority timers as equal", () => {
+    const timer = makeTimer("same", 100);
+    expect(compareReadyTimers(timer, timer)).toBe(0);
+    expect(
+      compareReadyTimers(
+        makeTimer("earlier-id", 100),
+        makeTimer("later-id", 100),
+      ),
+    ).toBeLessThan(0);
+    expect(
+      compareReadyTimers(
+        makeTimer("later-id", 100),
+        makeTimer("earlier-id", 100),
+      ),
+    ).toBeGreaterThan(0);
   });
 
   it("updates index entries on fireAt change, markTimerFired, delete, and clear", async () => {
@@ -104,6 +138,13 @@ describe("durable: MemoryStore timer index and bounded claims", () => {
       visited.push(key);
     });
     expect(visited).toEqual(["a", "b"]);
+
+    const stopped: string[] = [];
+    keys.forEachUpTo("c", (key) => {
+      stopped.push(key);
+      return false;
+    });
+    expect(stopped).toEqual(["a"]);
   });
 
   it("skips already-claimed timers and stops at limit in claimReadyTimers", async () => {
@@ -117,6 +158,31 @@ describe("durable: MemoryStore timer index and bounded claims", () => {
 
     const claimed = await store.claimReadyTimers(new Date(100), 2, "w1", 5_000);
     expect(claimed.map((timer) => timer.id)).toEqual(["t2", "t3"]);
+  });
+
+  it("claims higher-priority execution timers first, including negative priorities", async () => {
+    const store = new MemoryStore();
+    await store.saveExecution(makeExecution("low", -5));
+    await store.saveExecution(makeExecution("default"));
+    await store.saveExecution(makeExecution("high", 10));
+    await store.createTimer(makeTimer("low-timer", 10, "low"));
+    await store.createTimer(makeTimer("default-timer", 15, "default"));
+    await store.createTimer(makeTimer("high-timer", 20, "high"));
+
+    const ready = await store.getReadyTimers(new Date(100));
+    expect(ready.map((timer) => timer.id)).toEqual([
+      "high-timer",
+      "default-timer",
+      "low-timer",
+    ]);
+
+    const claimed = await store.claimReadyTimers(
+      new Date(100),
+      1,
+      "priority-worker",
+      5_000,
+    );
+    expect(claimed.map((timer) => timer.id)).toEqual(["high-timer"]);
   });
 
   it("preserves fallback claimReadyTimers behavior when a subclass overrides claimTimer", async () => {

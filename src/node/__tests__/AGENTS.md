@@ -10,6 +10,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 ## Where To Start
 
 - `durable/core/service/`: workflow orchestration, queue roles, recovery, result waiting, and cross-worker step concurrency (live Redis uses `DURABLE_TEST_REDIS_URL`).
+- `DurableService.priority.unit.test.ts` covers execution/schedule priority validation, persistence, propagation, and updates; store timer suites cover priority-first claim ordering.
 - `durable/core/lifecycle/`: pause, resume, cancel, restart, continuation, and workflow state replay.
 - `durable/core/managers/`: lock/admission ownership, timer polling, transitions, and signal races.
 - `durable/core/durable-context/`, `durable/core/audit/`: replayable actions and observability.
@@ -33,6 +34,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - Step concurrency tests cover obsolete window responses, callback settlement after ownership loss, and retry budgets restored by another worker.
 - Cluster recovery tests cover bounded metadata sweeps, healthy waits, claim contention, cooldown, and takeover with a late stale worker. Store ownership tests cover atomic fencing; `RedisStore.ownership.real.integration.test.ts` verifies Lua commits across independent clients under the fault-integration gate.
 - `durable/core/service/DurableService.timers.test.ts` covers preferred timer settings, legacy polling compatibility, field-wise precedence, cadence/claim limits, and explicit startup; existing polling suites retain legacy service coverage.
+- `durable/core/service/DurableService.reconcileSchedules*.test.ts` covers startup pruning and history retention, managed schedule ownership, fleet-version preflight, and replacement during an in-flight timer delivery.
 - Capability suites cover legacy calls/types, task-step DI, progress/retry recovery, scheduled routing across versions, command state isolation when steps park, and replay/reset with parallel waits and pinned children. `RedisStore.capabilities.real.integration.test.ts` verifies atomic receipts, stale-owner fencing, and branch/index commits with child version metadata against live Redis.
 - Preserve deprecated task-definition step compatibility tests. `taskDependencySteps.test.ts` verifies the recommended injected-task callback pattern, explicit cancellation/idempotency forwarding, checkpoint replay after restart, and independent task invocation; type fixtures retain both call forms.
 - Command timer/waiting suites cover concurrent duplicate callers, final-drain admissions, polling while subscription is stalled, and new requests during older timer delivery. `RedisStore.commandTimers.real.integration.test.ts` checks shared FIFO/timer indexes across clients and uses Redis WATCH to prove repeated history phases do not write.

@@ -483,6 +483,7 @@ const executionId = await durable.start(task, input);
 const executionId = await durable.start(task, input, {
   timeout: 300_000, // Workflow runtime timeout
   idempotencyKey: "order-123", // Deduplicate starts
+  priority: 10, // Higher integers are scheduled first
 });
 
 // Start and wait for completion
@@ -515,6 +516,30 @@ const rerunWithInputId = await durable.restartExecution(executionId, {
 // Read live typed workflow state (undefined until first set; throws for unknown id)
 const state = await durable.getState<Counter>(executionId);
 ```
+
+`priority` is an optional safe integer; negative values are allowed, omitted
+means `0`, and larger values are scheduled first. It orders store-coordinated
+ready work such as timers, retries, and saturated admission retries before they
+are claimed. It never preempts a running attempt, and queue transports keep
+their own delivery order. The same option is available on child workflows and
+schedules; a schedule propagates its priority to every execution it starts.
+
+Set a workflow-wide default on the `durableWorkflow` descriptor:
+
+```ts
+const refund = r
+  .task("refund")
+  .tags([tags.durableWorkflow.with({ priority: 10 })])
+  .run(async (input: RefundInput) => {
+    // ...
+  })
+  .build();
+```
+
+An explicit `start(...)`, child workflow, or schedule priority overrides the
+descriptor default. With none provided, the descriptor priority applies;
+without either, priority is `0`. Existing schedules keep their stored priority
+until updated or reconciled with a different declared value.
 
 Once the durable runtime enters `cooldown()`, new top-level `start(...)` and
 `startAndWait(...)`, `signal(...)`, and background durable ownership all stop
@@ -550,6 +575,7 @@ await durable.ensureSchedule(task, input, {
   id: "daily-cleanup",
   cron: "0 3 * * *",
   timezone: "UTC",
+  priority: 10,
 });
 
 // Recurring interval
@@ -566,6 +592,7 @@ const schedules = await durable.listSchedules();
 await durable.updateSchedule("daily-cleanup", {
   cron: "0 4 * * *",
   timezone: "UTC",
+  priority: 5,
 });
 await durable.removeSchedule("daily-cleanup");
 
@@ -1246,8 +1273,41 @@ await durable.updateSchedule("daily-report", {
   cron: "0 10 * * *",
   timezone: "UTC",
 });
-await durable.removeSchedule("daily-report"); // Delete schedule + timer
+await durable.removeSchedule("daily-report");
 ```
+
+### Deployment-Owned Schedules
+
+Declare recurring schedules in the workflow resource's `schedules` list to reconcile them at startup. Register `resources.durable`, `durableRegistration`, and `reportWorkflow` in the same Runner app.
+
+```ts
+import { resources } from "@bluelibs/runner/node";
+
+const durable = resources.redisWorkflow.fork("billing-durable");
+const durableRegistration = durable.with({
+  redis: { url: process.env.REDIS_URL! },
+  schedules: [
+    {
+      id: "daily-billing-report",
+      task: reportWorkflow,
+      input: undefined,
+      cron: "0 9 * * *",
+      timezone: "UTC",
+      priority: 10,
+    },
+  ],
+});
+```
+
+Removing an entry stops future occurrences. Already admitted executions keep their original workflow and version, with history governed by the workflow's retention settings. Use `schedules: []` to retire the last schedule. Processes with no `schedules` list leave persisted schedules alone. Set `scheduleReconciliation: { prune: false }` to create or update declared entries and keep omitted schedules. Schedules created through `schedule()` or `ensureSchedule()` stay independently managed. To move one into a deploy list, retire it explicitly and declare it in `schedules`.
+
+Each list is complete for its owner. The owner defaults to `"default"` within the store namespace. Set `scheduleReconciliation: { owner: "billing" }` when different deployments manage separate lists in the same namespace. Keep the owner name stable across upgrades. Updating the declared task can change the workflow key or pinned version for future runs.
+
+For a separate deployment job, call `durable.reconcileSchedules({ owner, schedules })` on the runtime. It applies the list by default. Pass `mode: "preview"` to inspect `upsertScheduleIds`, `removeScheduleIds`, and `missingWorkflows` without writing. The `prune` option is also available on this call.
+
+Supply `availableWorkflows` in the deploy call or in `scheduleReconciliation` to check the entire planned fleet. Include the exact persisted keys and versions available across workers in the namespace, including those used by independently managed schedules. Omit `workflowVersion` for an unversioned implementation. Apply fails before writing if a desired or surviving active schedule has no exact match. Existing workflow executions may still need older implementations after their schedules are retired.
+
+Upgrade all timer workers before applying declared schedules. During rolling deploys, reconcile from one deploy job if different revisions can start against the same namespace. If a backend error interrupts the job, retry the same list. A custom store needs `acquireLock()` and `releaseLock()` to reconcile schedules.
 
 ### Cron Format
 
@@ -1348,9 +1408,10 @@ can submit or read deliveries.
 
 ### Redis Streams Queue
 
-Both `redisWorkflow` and `postgresWorkflow` support Redis Streams for work
-dispatch. Redis Streams delivery requires Redis 6.2 or later. Existing queue
-configurations continue to select RabbitMQ by default.
+Queue dispatch is optional for both `redisWorkflow` and `postgresWorkflow`.
+Omit `queue` or set `queue.enabled: false` to execute workflow attempts locally.
+A queue configured with `url` and no `transport` uses RabbitMQ. Set
+`queue.transport: "redis-streams"` to use Redis Streams on Redis 6.2 or later.
 
 ```ts
 const durable = resources.redisWorkflow.fork("app-durable");

@@ -80,6 +80,70 @@ describe("durable: RedisStore timers and schedules (mock)", () => {
     expect(claimReadyTimersScript).toEqual(
       expect.stringContaining("local nowIso = ARGV[2]"),
     );
+    expect(claimReadyTimersScript).toEqual(
+      expect.stringContaining("table.sort(candidates, function(a, b)"),
+    );
+  });
+
+  it("sorts ready timers by priority and inherits execution priority on creation", async () => {
+    const { redisMock, store } = harness;
+    const low = {
+      id: "low",
+      type: "retry" as const,
+      fireAt: new Date(100),
+      status: "pending" as const,
+      priority: -2,
+    };
+    const high = {
+      id: "high",
+      type: "retry" as const,
+      fireAt: new Date(200),
+      status: "pending" as const,
+      priority: 6,
+    };
+    redisMock.zrangebyscore.mockResolvedValue(["low", "high"]);
+    redisMock.pipeline.mockReturnValue({
+      get: jest.fn().mockReturnThis(),
+      hget: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue([
+        [null, serializer.stringify(low)],
+        [null, serializer.stringify(high)],
+      ]),
+    });
+
+    await expect(store.getReadyTimers(new Date(300))).resolves.toEqual([
+      high,
+      low,
+    ]);
+
+    redisMock.get
+      .mockResolvedValueOnce(serializer.stringify({ priority: 7 }))
+      .mockResolvedValueOnce(serializer.stringify({}));
+    const highTimer = {
+      id: "inherits-high",
+      executionId: "exec-high",
+      type: "sleep" as const,
+      fireAt: new Date(100),
+      status: "pending" as const,
+    };
+    const defaultTimer = {
+      id: "inherits-default",
+      executionId: "exec-default",
+      type: "sleep" as const,
+      fireAt: new Date(100),
+      status: "pending" as const,
+    };
+    await store.createTimer(highTimer);
+    await store.createTimer(defaultTimer);
+
+    const highPayload = serializer.parse<Timer>(
+      String(redisMock.eval.mock.calls[0]?.[5]),
+    );
+    const defaultPayload = serializer.parse<Timer>(
+      String(redisMock.eval.mock.calls[1]?.[5]),
+    );
+    expect(highPayload.priority).toBe(7);
+    expect(defaultPayload.priority).toBeUndefined();
   });
 
   it("fails fast on malformed claim-ready responses", async () => {

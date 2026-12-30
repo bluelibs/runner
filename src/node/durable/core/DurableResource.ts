@@ -22,6 +22,8 @@ import type {
   EnsureScheduleOptions,
   ExecuteOptions,
   IDurableService,
+  ReconcileSchedulesOptions,
+  ReconcileSchedulesResult,
   RecoverReportType,
   RestartExecutionOptions,
   ScheduleOptions,
@@ -335,6 +337,19 @@ export class DurableResource implements IDurableResource {
       return this.service.ensureSchedule(task, input, options);
     }
     return this.service.ensureSchedule(task, input, options);
+  }
+
+  /** Previews or applies a deployment's complete list of managed recurring schedules. */
+  async reconcileSchedules(
+    options: ReconcileSchedulesOptions,
+  ): Promise<ReconcileSchedulesResult> {
+    if (!this.service.reconcileSchedules) {
+      return durableExecutionInvariantError.throw({
+        message:
+          "This durable service does not support schedule reconciliation.",
+      });
+    }
+    return this.service.reconcileSchedules(options);
   }
 
   pauseSchedule(scheduleId: string): Promise<void> {

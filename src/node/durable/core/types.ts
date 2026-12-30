@@ -150,6 +150,11 @@ export type DurableExecutionCurrent =
   | DurableExecutionCurrentSwitch;
 
 export interface Execution<TInput = unknown, TResult = unknown> {
+  /**
+   * Scheduling priority. Higher integers are claimed before lower integers;
+   * omitted and legacy records use the default `0`.
+   */
+  priority?: number;
   /** Implementation version pinned at admission; absent for legacy workflows. */
   workflowVersion?: number;
   /** Ordered operation capture is available from the beginning of this run. */
@@ -270,6 +275,8 @@ export interface WorkflowState<TState = unknown> {
  * break-glass recovery, never for routine display.
  */
 export interface DurableExecutionState {
+  /** Scheduling priority; absent legacy records use the default `0`. */
+  priority?: number;
   /** Pinned implementation version; absent for legacy workflows. */
   workflowVersion?: number;
   id: string;
@@ -378,6 +385,11 @@ export const TimerStatus = {
 export type TimerStatus = (typeof TimerStatus)[keyof typeof TimerStatus];
 
 export interface Timer {
+  /**
+   * Scheduling priority inherited from the owning execution or schedule.
+   * Higher integers are claimed before lower integers; omitted uses `0`.
+   */
+  priority?: number;
   /** Internal retry redrive retained until the command FIFO is empty. */
   commandWakeup?: true;
   /** Backoff level carried when a saturated workflow admission retry is dispatched. */
@@ -411,8 +423,14 @@ export type ScheduleStatus =
   (typeof ScheduleStatus)[keyof typeof ScheduleStatus];
 
 export interface Schedule<TInput = unknown> {
+  /** Scheduling priority inherited by executions started from this schedule. */
+  priority?: number;
   /** Implementation version selected when this schedule was created. */
   workflowVersion?: number;
+  /** Deployment owner when created through schedule reconciliation. */
+  owner?: string;
+  /** Managed timer identity used to fence obsolete deliveries after a change. */
+  timerId?: string;
   id: string;
   workflowKey: string;
   type: ScheduleType;

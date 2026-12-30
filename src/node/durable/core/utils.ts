@@ -38,6 +38,19 @@ export function assertFiniteDurationMs(label: string, value: unknown): void {
   }
 }
 
+/** Validates durable execution scheduling priority at the API boundary. */
+export function assertExecutionPriority(value: unknown): void {
+  if (value === undefined) {
+    return;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    return durableExecutionInvariantError.throw({
+      message:
+        "Invalid execution priority: expected a safe integer (negative values are allowed).",
+    });
+  }
+}
+
 /** Prevents Node from turning an out-of-range polling delay into a 1 ms timer. */
 export function assertWaitPollIntervalMs(value: number | undefined): void {
   assertFiniteDurationMs("wait poll interval", value);

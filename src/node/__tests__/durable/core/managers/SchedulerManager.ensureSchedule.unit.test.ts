@@ -3,6 +3,7 @@ import { r } from "../../../../..";
 import type { IDurableStore } from "../../../../durable/core/interfaces/store";
 import { DurableResource } from "../../../../durable/core/DurableResource";
 import { DurableService } from "../../../../durable/core/DurableService";
+import { saveScheduleWithTimer } from "../../../../durable/core/managers/scheduleRecord";
 import type { Schedule, Timer } from "../../../../durable/core/types";
 import { MemoryStore } from "../../../../durable/store/MemoryStore";
 import { createBareStore } from "../../helpers/DurableService.unit.helpers";
@@ -151,17 +152,9 @@ describe("ensureSchedule()", () => {
 
   it("fails fast when schedule timer arming is attempted without nextRun", async () => {
     const store = new MemoryStore();
-    const service = new DurableService({ store, tasks: [] });
-    const scheduleManager = (
-      service as unknown as {
-        scheduleManager: {
-          saveScheduleWithTimer: (schedule: Schedule) => Promise<void>;
-        };
-      }
-    ).scheduleManager;
 
     await expect(
-      scheduleManager.saveScheduleWithTimer({
+      saveScheduleWithTimer(store, {
         id: "s-missing-next-run",
         workflowKey: "t-missing-next-run",
         input: undefined,
@@ -170,7 +163,7 @@ describe("ensureSchedule()", () => {
         status: "active",
         createdAt: new Date(),
         updatedAt: new Date(),
-      } as Schedule),
+      }),
     ).rejects.toThrow("must have nextRun before arming its timer");
   });
 

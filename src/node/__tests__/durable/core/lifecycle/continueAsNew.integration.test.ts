@@ -38,19 +38,22 @@ describe("durable: continueAsNew (integration)", () => {
     const runtime = await run(app, { logs: { printThreshold: null } });
     const service = runtime.getResourceValue(durable);
 
-    const executionId = await service.start(task, { page: 1 });
+    const executionId = await service.start(task, { page: 1 }, { priority: 9 });
     await expect(
       service.wait(executionId, { timeout: 10_000, waitPollIntervalMs: 5 }),
     ).resolves.toEqual({ page: 3 });
 
     const root = await store.getExecution(executionId);
     expect(root?.status).toBe(ExecutionStatus.ContinuedAsNew);
+    expect(root?.priority).toBe(9);
     const middle = await store.getExecution(root?.continuedAsExecutionId ?? "");
     expect(middle?.status).toBe(ExecutionStatus.ContinuedAsNew);
     expect(middle?.continuedFromExecutionId).toBe(executionId);
+    expect(middle?.priority).toBe(9);
     const tip = await store.getExecution(middle?.continuedAsExecutionId ?? "");
     expect(tip?.status).toBe(ExecutionStatus.Completed);
     expect(tip?.result).toEqual({ page: 3 });
+    expect(tip?.priority).toBe(9);
     expect(tip?.continuedFromExecutionId).toBe(middle?.id);
 
     await runtime.dispose();

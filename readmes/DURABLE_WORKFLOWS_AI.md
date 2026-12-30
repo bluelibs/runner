@@ -269,6 +269,7 @@ const executionId = await durableRuntime.start(task, input);
 const executionId = await durableRuntime.start(task, input, {
   timeout: 300_000, // Workflow runtime timeout
   idempotencyKey: "order-123", // Deduplicate starts
+  priority: 10, // Higher integers are scheduled first
 });
 
 // Start and wait
@@ -303,6 +304,29 @@ const rerunWithInputId = await durableRuntime.restartExecution(executionId, {
 const state = await durableRuntime.getState<Counter>(executionId);
 ```
 
+`priority` is an optional safe integer (negative values allowed, default `0`);
+larger values are scheduled first when the store claims ready durable timers.
+It does not preempt a running attempt and does not reorder external queue
+transport deliveries. Child workflows and schedules accept the same option,
+and a schedule propagates its priority to the executions it starts.
+
+Set a workflow-wide default on the `durableWorkflow` descriptor:
+
+```ts
+const refund = r
+  .task("refund")
+  .tags([tags.durableWorkflow.with({ priority: 10 })])
+  .run(async (input: RefundInput) => {
+    // ...
+  })
+  .build();
+```
+
+An explicit `start(...)`, child workflow, or schedule priority overrides the
+descriptor default. With none provided, the descriptor priority applies;
+without either, priority is `0`. Existing schedules keep their stored priority
+until updated or reconciled with a different declared value.
+
 After `cooldown()` starts, new top-level `start(...)`, `startAndWait(...)`, and
 `signal(...)` calls reject, and background durable ownership stops taking new
 work. Already-admitted executions can still be observed with `wait(...)`, and
@@ -327,6 +351,7 @@ await durableRuntime.ensureSchedule(task, input, {
   id: "daily-report",
   cron: "0 9 * * *", // 9am daily
   timezone: "UTC",
+  priority: 10,
 });
 
 // Recurring interval
@@ -352,6 +377,15 @@ Cron schedules use the process local timezone when `timezone` is omitted. Set an
 Use `CronParser.isValid(expression, timezone)` and
 `CronParser.getNextRun(expression, from, timezone)` to validate and preview
 operator input before creating or updating a schedule.
+
+Resource `schedules` lists reconcile at startup. Removal stops future runs and
+preserves past executions. Keep `schedules: []` to retire the last declaration,
+or set `scheduleReconciliation: { prune: false }` to keep omitted schedules.
+For a deploy job, `durableRuntime.reconcileSchedules({ owner, schedules })`
+applies by default. Use `mode: "preview"` to see the plan. Supply
+`availableWorkflows` to validate all surviving active schedules against the
+planned fleet's exact workflow keys and versions.
+[Deployment-Owned Schedules](DURABLE_WORKFLOWS.md#deployment-owned-schedules)
 
 ### Durable Workflows Studio
 
@@ -585,25 +619,16 @@ For non-overlapping: use `d.sleep()` at end of workflow.
 
 ### Bootstrap Pattern
 
-Call `ensureSchedule` at app startup — safe to call repeatedly:
+Declare code-owned schedules on the resource. Reconciliation applies them when the runtime boots.
 
 ```ts
-const bootstrap = r
-  .resource("bootstrap")
-  .dependencies({ durable })
-  .init(async (_, { durable }) => {
-    await durable.ensureSchedule(
-      dailyCleanup,
-      {},
-      { id: "daily-cleanup", cron: "0 3 * * *", timezone: "UTC" },
-    );
-    await durable.ensureSchedule(
-      healthCheck,
-      { endpoints: ["api", "db"] },
-      { id: "health-check", interval: 30_000 },
-    );
-  })
-  .build();
+const durableRegistration = durable.with({
+  redis: { url: process.env.REDIS_URL! },
+  schedules: [
+    { id: "daily-cleanup", task: dailyCleanup, input: {}, cron: "0 3 * * *", timezone: "UTC" },
+    { id: "health-check", task: healthCheck, input: { endpoints: ["api", "db"] }, interval: 30_000 },
+  ],
+});
 ```
 
 ## Production Setup
@@ -656,10 +681,11 @@ fails fast at startup if that contract is missing.
 
 ### Redis Streams Dispatch
 
+- Omit `queue` or set `queue.enabled: false` to execute workflow attempts locally. A queue configured with `url` and no `transport` uses RabbitMQ.
 - Select `queue: { transport: "redis-streams", consume: true }` with `redisWorkflow`. The store Redis URL is used unless the queue has its own `url`.
 - With `postgresWorkflow`, also set `queue.url` to the Redis endpoint. PostgreSQL still owns workflow state, timers, and its native result notifications.
 - Redis 6.2+ is required. Each worker consumes one delivery at a time and renews active delivery claims. Abandoned entries are reclaimed after `queue.visibilityTimeoutMs`, a positive integer in milliseconds (default 30000). Use an exclusive stream key for each durable namespace.
-- Omit `consume` on submit-only replicas. Existing queue configs default to RabbitMQ.
+- Omit `consume` on submit-only replicas.
 
 ## SQL Backends (`sqliteWorkflow` & `postgresWorkflow`)
 

@@ -51,6 +51,48 @@ export function registerSqlTimersAndCommandsContractTests(
       }
     });
 
+    it("claims ready timers by execution priority before due time", async () => {
+      const store = await factory.createStore({ namespace: "priority-claims" });
+      try {
+        await store.saveExecution(
+          makeSqlExecution("priority-low", { priority: -5 }),
+        );
+        await store.saveExecution(
+          makeSqlExecution("priority-high", { priority: 10 }),
+        );
+        await store.createTimer({
+          id: "priority-low-timer",
+          executionId: "priority-low",
+          type: TimerType.Retry,
+          fireAt: new Date(contractT0.getTime() + 1_000),
+          status: TimerStatus.Pending,
+        });
+        await store.createTimer({
+          id: "priority-high-timer",
+          executionId: "priority-high",
+          type: TimerType.Retry,
+          fireAt: new Date(contractT0.getTime() + 2_000),
+          status: TimerStatus.Pending,
+        });
+        const now = new Date(contractT0.getTime() + 2_000);
+        expect(
+          (await store.getReadyTimers(now)).map((timer) => timer.id),
+        ).toEqual(["priority-high-timer", "priority-low-timer"]);
+
+        const claimed = await store.claimReadyTimers(
+          now,
+          1,
+          "priority-worker",
+          5_000,
+        );
+        expect(claimed.map((timer) => timer.id)).toEqual([
+          "priority-high-timer",
+        ]);
+      } finally {
+        await store.dispose!();
+      }
+    });
+
     it("handles timers, claims, and schedules", async () => {
       const store = await factory.createStore({ namespace: "coord-ops" });
       try {

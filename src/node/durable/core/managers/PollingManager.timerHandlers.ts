@@ -3,7 +3,7 @@ import type {
   ExecutionDispatchOptions,
   ExecutionDispatchResult,
 } from "../interfaces/service";
-import type { Timer, Execution } from "../types";
+import type { Timer, Execution, Schedule } from "../types";
 import { ExecutionStatus, TimerType } from "../types";
 import { DurableAuditEntryKind } from "../audit";
 import { clearExecutionCurrentIfSuspendedOnStep } from "../current";
@@ -401,6 +401,9 @@ export async function persistTaskTimerExecution(params: {
   const executionId = `timer:${timerExecutionKey}`;
   const execution: Execution<unknown, unknown> = {
     id: executionId,
+    ...(params.timer.priority === undefined
+      ? {}
+      : { priority: params.timer.priority }),
     workflowKey: params.workflowKey,
     ...(params.timer.workflowVersion === undefined
       ? {}
@@ -491,7 +494,6 @@ export interface ScheduledTimerHandleResult {
 }
 
 export async function handleScheduledTaskTimer(params: {
-  store: IDurableStore;
   timer: Timer;
   taskRegistry: TaskRegistry;
   scheduleManager: ScheduleManager;
@@ -503,7 +505,8 @@ export async function handleScheduledTaskTimer(params: {
   assertTimerClaimIsStillOwned: () => void;
   onSafeToFinalizeCurrentTimer?: () => void;
 }): Promise<ScheduledTimerHandleResult> {
-  if (!params.timer.workflowKey) {
+  const { scheduleId, workflowKey, workflowVersion } = params.timer;
+  if (!workflowKey) {
     return {
       handled: false,
       finalizeCurrentTimer: true,
@@ -511,62 +514,54 @@ export async function handleScheduledTaskTimer(params: {
     };
   }
 
-  if (params.timer.scheduleId) {
-    const schedule = await params.store.getSchedule(params.timer.scheduleId);
-    params.assertTimerClaimIsStillOwned();
-    if (!schedule || schedule.status !== "active") {
-      return {
-        handled: false,
-        finalizeCurrentTimer: true,
-        releaseCurrentTimerClaim: false,
-      };
-    }
-    if (
-      schedule.nextRun &&
-      params.timer.fireAt.getTime() !== schedule.nextRun.getTime()
-    ) {
-      return {
-        handled: false,
-        finalizeCurrentTimer: true,
-        releaseCurrentTimerClaim: false,
-      };
-    }
-  }
+  const persistOccurrence = async (current?: Schedule) => {
+    const task = params.taskRegistry.find(workflowKey, workflowVersion);
+    if (!task && workflowVersion === undefined) return null;
 
-  const task = params.taskRegistry.find(
-    params.timer.workflowKey,
-    params.timer.workflowVersion,
-  );
-  if (!task && params.timer.workflowVersion === undefined) {
+    return params.persistTaskTimerExecution({
+      timer:
+        current?.timerId === undefined
+          ? params.timer
+          : { ...params.timer, input: current.input },
+      // Version routing can redrive the occurrence on a compatible worker.
+      workflowKey: task
+        ? params.taskRegistry.getWorkflowKey(task)
+        : workflowKey,
+    });
+  };
+
+  // Serialize admission with retirement, then release the schedule before dispatch.
+  const executionId = scheduleId
+    ? await params.scheduleManager.withCurrentOccurrence(
+        params.timer,
+        scheduleId,
+        params.assertTimerClaimIsStillOwned,
+        persistOccurrence,
+      )
+    : await persistOccurrence();
+  if (executionId == null) {
     return {
       handled: false,
-      finalizeCurrentTimer: false,
+      finalizeCurrentTimer: executionId === undefined,
       releaseCurrentTimerClaim: false,
     };
   }
 
-  const executionId = await params.persistTaskTimerExecution({
-    timer: params.timer,
-    // A shared timer worker need not have the pinned implementation. Queue
-    // the occurrence so the normal execution version routing can redrive it.
-    workflowKey: task
-      ? params.taskRegistry.getWorkflowKey(task)
-      : params.timer.workflowKey,
-  });
   params.assertTimerClaimIsStillOwned();
-  if (!params.timer.scheduleId) {
+  if (!scheduleId) {
     params.onSafeToFinalizeCurrentTimer?.();
   }
   await params.kickoffExecution(executionId);
   params.assertTimerClaimIsStillOwned();
 
-  if (params.timer.scheduleId) {
-    const schedule = await params.store.getSchedule(params.timer.scheduleId);
-    params.assertTimerClaimIsStillOwned();
-    if (schedule && schedule.status === "active") {
-      await params.scheduleManager.reschedule(schedule, {
-        lastRunAt: new Date(params.store.getWorkflowTime?.() ?? Date.now()),
-      });
+  if (scheduleId) {
+    if (
+      await params.scheduleManager.rearmAfterTimer(
+        params.timer,
+        scheduleId,
+        params.assertTimerClaimIsStillOwned,
+      )
+    ) {
       params.assertTimerClaimIsStillOwned();
       return {
         handled: true,

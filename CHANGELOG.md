@@ -2,17 +2,46 @@
 
 ## Unreleased
 
+## 6.13.0
+
+This release includes all changes from 6.12.0. If upgrading from 6.11, review the [6.12.0 release notes](#6120) for durable schedule reconciliation and timer-worker rollout.
+
 ### Features
 
 - Add `Symbol.asyncDispose` support to `RunResult` and `createDurableTestRuntime()`, enabling `await using runtime = await run(app)` while keeping `IRuntime` unchanged and typing the disposable member conditionally so consumers compiling with `skipLibCheck: false` without `ESNext.Disposable` are unaffected.
 - Add `run(app, { overrides: [...] })` to apply `r.override(...)` definitions at the root resource without wrapping `app` in a throwaway parent resource, preserving canonical IDs, root `isolate.exports`, and `runtime.value` under existing override validation and mode-based precedence rules.
 - Add zero-dependency Standard Schema v1 (`"~standard"`) support (for example Valibot, ArkType, and Zod v3.24+/v4) across all Runner schema slots (`.inputSchema()`, `.resultSchema()`, `.configSchema()`, `.payloadSchema()`, `.dataSchema()`), `check()`, `Match.infer`, and `Serializer.parse()` / `Serializer.deserialize()`, with fail-fast rejection for async validators and optional Standard JSON Schema v1 forwarding to `toJSONSchema()`.
-- Add `runtime.inspect().interceptors()` returning a deeply frozen, cached-after-lock operator view of active runtime interceptors (`globalTasks`, `globalResources`, `perTask`, `perTaskMiddleware`, `perResourceMiddleware`, `eventEmissions`, `hookExecutions`) with wrapping order, canonical installing resource ID (via owner-aware proxies on injected `middlewareManager`, `taskRunner`, and `eventManager`), optional function name, and `taskRunner.intercept(..., { when })` filter flag.
+- Add `runtime.inspect().interceptors()` returning a deeply frozen, cached-after-lock operator view of active runtime interceptors (`globalTasks`, `globalResources`, `perTask`, `perTaskMiddleware`, `perResourceMiddleware`, `eventEmissions`, `hookExecutions`) with wrapping order, canonical installing resource ID for resource-injected managers, optional function name, and `taskRunner.intercept(..., { when })` filter flag.
+- Add optional safe-integer priority to durable workflow descriptors, execution starts, child workflows, and schedules. The descriptor value is a default; explicit start and schedule options override it, and omitted everywhere means `0`. Higher values are claimed first (negative values allowed) when ready timers are selected; schedules propagate their priority to executions, and restart/continue-as-new carry it forward. Priority never preempts an active attempt.
 
 ### Fixes
 
 - Enforce strict duplicate-override validation when `run(app, { dryRun: true })` is used, even in `test` mode / `NODE_ENV=test`, so dry-run preflight checks reject accidental duplicate override targets that would fail in production.
-- Skip re-registering owned child registrations when applying a resource override in `StoreRegistryDefinitionRegistrar`, allowing non-leaf resources (including the root resource) to be overridden cleanly without false `duplicateRegistration` failures.
+- Resolve `.register()` declarations and skip re-registering owned child registrations when applying a resource override in `StoreRegistryDefinitionRegistrar`, allowing non-leaf and root resources to be overridden cleanly without duplicate registrations.
+- Fix per-middleware interceptor lookup so interceptors registered against authored middleware definitions wrap task and resource middleware under their canonical runtime ID.
+- Lock `MiddlewareManager` when runtime startup locks its graph, so post-lock interceptor registration fails consistently and cached interceptor inspection snapshots stay current.
+- Make Standard Schema v1 declarations compatible with `exactOptionalPropertyTypes`, treat falsy runtime issue values as success, and fall back to `validate()` output inference when `types.output` is `unknown`.
+
+### Upgrade notes
+
+- `run(app, { dryRun: true })` now always rejects duplicate override targets, including in test mode. Remove duplicate declarations or use a non-dry-run test to exercise test-mode precedence.
+- Middleware interceptor registration now fails after the runtime graph is locked, as documented. Move late registration calls into resource `init()`.
+
+### Dependencies
+
+- Update the locked versions of `amqplib` to 2.4.5, `cron-parser` to 5.12.0, `ioredis` to 6.2.0, and `lru-cache` to 11.6.8.
+
+### Verification
+
+- Node 22 `npm run qa` passed: 6,340 tests, zero failures, plus lint, typecheck, builds, entry points, consumer bundles, benchmark-comparator tests, and documentation-generator tests.
+- PostgreSQL 15 real integration passed the SQL store contract, including priority-first ready-timer claims.
+- Built and inspected the 6.13.0 npm tarball (874 entries): package version, exports, built entry points, declarations, and materialized skill references were present.
+
+## 6.12.0
+
+If you are upgrading from 6.10, follow the [6.11.0 upgrade notes](#upgrade-from-610) for RPC, durable signal delivery, and worker rollout.
+
+- Workflow resources reconcile their configured `schedules` at startup. Removing a declaration retires the recurring schedule and preserves existing executions. Use `schedules: []` to retire the owner's last schedule, or `scheduleReconciliation: { prune: false }` to keep omitted schedules. Direct `durable.reconcileSchedules()` calls apply by default and support an explicit preview. Upgrade timer workers before applying managed schedules.
 
 ## 6.11.0
 

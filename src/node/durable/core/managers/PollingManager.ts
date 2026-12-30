@@ -342,7 +342,6 @@ export class PollingManager {
       }
 
       const scheduledTimerResult = await handleScheduledTaskTimer({
-        store: this.store,
         timer,
         taskRegistry: this.taskRegistry,
         scheduleManager: this.scheduleManager,
