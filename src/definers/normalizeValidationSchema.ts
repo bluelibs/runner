@@ -1,6 +1,10 @@
-import { validationError } from "../errors";
+import { genericError, validationError } from "../errors";
 import { Match } from "../tools/check";
 import { hasClassSchemaMetadata } from "../tools/check/classSchema";
+import {
+  isStandardSchemaV1,
+  toValidationSchemaFromStandard,
+} from "../tools/standardSchema";
 import { isClassConstructor, hasParseFunction } from "../tools/typeChecks";
 import type {
   IValidationSchema,
@@ -18,6 +22,12 @@ export function normalizeValidationSchema<T>(
 ): IValidationSchema<T> {
   if (hasParseFunction<T>(input)) {
     return input;
+  }
+
+  if (isStandardSchemaV1<T>(input)) {
+    return toValidationSchemaFromStandard(input, (message) =>
+      genericError.new({ message }),
+    );
   }
 
   if (isClassConstructor(input)) {

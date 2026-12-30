@@ -22,6 +22,10 @@ import {
 import { getValidationError } from "./foundationErrorRegistry";
 import { getTagTargetNotAllowedError } from "./tagTargetErrorRegistry";
 import {
+  isStandardSchemaV1,
+  toValidationSchemaFromStandard,
+} from "../tools/standardSchema";
+import {
   isClassConstructor,
   hasParseFunction,
   isObjectRecord,
@@ -76,6 +80,13 @@ const normalizeErrorDataSchema = <TData extends DefaultErrorType>(
 
   if (hasParseFunction<TData>(schema)) {
     return schema;
+  }
+
+  if (isStandardSchemaV1<TData>(schema)) {
+    return toValidationSchemaFromStandard(
+      schema,
+      (message) => new RunnerError("genericError", message, { message }),
+    );
   }
 
   if (isClassConstructor(schema)) {

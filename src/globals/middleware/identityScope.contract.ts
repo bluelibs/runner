@@ -90,8 +90,13 @@ export const identityScopePattern = Match.Optional(
 );
 
 /**
- * Applies the runtime defaults for `identityScope`, including the secure
- * automatic tenant partitioning used when the option is omitted.
+ * Applies the runtime defaults for `identityScope`.
+ *
+ * Omitting the option enables opportunistic tenant partitioning when the
+ * active identity includes a `tenantId`, and uses the shared unscoped keyspace
+ * when the identity or `tenantId` is absent. Pass `{ tenant: true }` for
+ * identity-scoped middleware that must fail closed without a tenant, and add a
+ * task identity gate for subtree-wide enforcement.
  */
 export function normalizeIdentityScopeConfig(
   identityScope: IdentityScopeConfig | undefined,

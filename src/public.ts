@@ -224,7 +224,20 @@ export type {
   MatchJsonValue,
   MatchPattern,
 } from "./tools/check";
-export type { InferValidationSchemaInput } from "./types/utilities";
+export type {
+  InferStandardSchemaOutput,
+  InferValidationSchemaInput,
+  StandardJSONSchemaV1Props,
+  StandardJSONSchemaV1Options,
+  StandardJSONSchemaV1Target,
+  StandardSchemaV1,
+  StandardSchemaV1Issue,
+  StandardSchemaV1Options,
+  StandardSchemaV1PathSegment,
+  StandardSchemaV1Props,
+  StandardSchemaV1Result,
+  StandardSchemaV1Types,
+} from "./types/utilities";
 export type {
   IIdentity,
   IdentityContextValue,

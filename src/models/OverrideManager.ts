@@ -210,8 +210,17 @@ export class OverrideManager {
     return undefined;
   }
 
-  private isTestMode(): boolean {
-    return this.registry.getStoreMode() === RunnerMode.TEST;
+  private allowTestModeDuplicateTargets = true;
+
+  public setAllowTestModeDuplicateTargets(allow: boolean): void {
+    this.allowTestModeDuplicateTargets = allow;
+  }
+
+  private allowsDuplicateTargets(): boolean {
+    return (
+      this.allowTestModeDuplicateTargets &&
+      this.registry.getStoreMode() === RunnerMode.TEST
+    );
   }
 
   private resolveWinningOverride(
@@ -269,7 +278,7 @@ export class OverrideManager {
       return;
     }
 
-    if (!this.isTestMode()) {
+    if (!this.allowsDuplicateTargets()) {
       overrideDuplicateTargetError.throw({
         targetId: this.getOverrideId(candidate.override),
         sources: this.getOverrideSourcesById(targetId),
@@ -292,33 +301,45 @@ export class OverrideManager {
     visited.add(element.id);
 
     const overrides = element.overrides as Array<RegisterableItem>;
+    this.storeOverrideList(element.id, overrides, visited);
+  }
+
+  storeOverrideList(
+    sourceId: string,
+    overrides: ReadonlyArray<RegisterableItem | null | undefined>,
+    visited: Set<string>,
+  ) {
     overrides.forEach((override) => {
       if (!override) {
         return;
       }
       if (!this.isOverrideBranded(override)) {
         overrideDefinitionRequiredError.throw({
-          sourceId: element.id,
+          sourceId,
           receivedId: this.getMaybeOverrideId(override),
         });
       }
 
       const supportedOverride = this.toSupportedOverride(override);
+      const targetId = this.getOverrideTargetId(sourceId, supportedOverride);
       if (utils.isResource(supportedOverride)) {
-        this.storeOverridesDeeply(supportedOverride, visited);
+        const registeredResource =
+          this.registry.resources.get(targetId)?.resource;
+        if (registeredResource) {
+          this.storeOverridesDeeply(registeredResource, visited);
+        }
       }
 
-      const targetId = this.getOverrideTargetId(element.id, supportedOverride);
       if (this.hasRegisteredOverrideTarget(targetId, supportedOverride)) {
         this.assertOverrideWithinDeclaringSubtree(
-          element.id,
+          sourceId,
           targetId,
           supportedOverride,
         );
       }
-      this.overrideRequests.push({ source: element.id, override });
+      this.overrideRequests.push({ source: sourceId, override });
       this.storeOverrideCandidate(targetId, {
-        source: element.id,
+        source: sourceId,
         override: supportedOverride,
       });
     });

@@ -44,10 +44,25 @@ import {
   RuntimeLifecyclePhase,
 } from "./runtime/LifecycleAdmissionController";
 import { getDefinitionIdentity } from "../tools/isSameDefinition";
+import type { IRuntimeEventInterceptorInspection } from "../types/runtimeInspection";
 
 type EventEmissionRequest = RuntimeCallSource | IEventEmissionCallOptions;
 type EventEmissionCallResult<TRequest extends EventEmissionRequest> =
   TRequest extends { report: true } ? IEventEmitReport : void;
+
+export type EventInterceptorInspectionSnapshot = {
+  eventEmissions: readonly IRuntimeEventInterceptorInspection[];
+  hookExecutions: readonly IRuntimeEventInterceptorInspection[];
+};
+
+type EventInterceptorMetadata = {
+  ownerResourceId?: string;
+  name?: string;
+};
+
+function getFunctionName(fn: { readonly name: string }): string | undefined {
+  return fn.name.length > 0 ? fn.name : undefined;
+}
 
 function hasEmissionSource(
   value: EventEmissionRequest,
@@ -63,7 +78,9 @@ function hasEmissionSource(
 export class EventManager {
   private dispatchAdapter?: EventDispatchAdapter;
   private emissionInterceptors: EventEmissionInterceptor[] = [];
+  private emissionInterceptorRecords: EventInterceptorMetadata[] = [];
   private hookInterceptors: HookExecutionInterceptor[] = [];
+  private hookInterceptorRecords: EventInterceptorMetadata[] = [];
   private hookExecutor: HookExecutor | undefined;
   private readonly hookSources = new WeakMap<
     IHook<any, any>,
@@ -233,14 +250,65 @@ export class EventManager {
   // ---- Interceptor API ----
 
   intercept(interceptor: EventEmissionInterceptor): void {
+    this.interceptOwned(interceptor);
+  }
+
+  /**
+   * @internal
+   * Same behavior as `intercept()`, while recording the installing resource id
+   * for runtime inspection.
+   */
+  interceptOwned(
+    interceptor: EventEmissionInterceptor,
+    ownerResourceId?: string,
+  ): void {
     this.checkLock();
     this.emissionInterceptors = [...this.emissionInterceptors, interceptor];
+    this.emissionInterceptorRecords.push({
+      ownerResourceId,
+      name: getFunctionName(interceptor),
+    });
   }
 
   interceptHook(interceptor: HookExecutionInterceptor): void {
+    this.interceptHookOwned(interceptor);
+  }
+
+  /**
+   * @internal
+   * Same behavior as `interceptHook()`, while recording the installing resource
+   * id for runtime inspection.
+   */
+  interceptHookOwned(
+    interceptor: HookExecutionInterceptor,
+    ownerResourceId?: string,
+  ): void {
     this.checkLock();
     this.hookInterceptors.push(interceptor);
+    this.hookInterceptorRecords.push({
+      ownerResourceId,
+      name: getFunctionName(interceptor),
+    });
     this.hookExecutor = undefined;
+  }
+
+  /**
+   * @internal
+   * Detailed inspection snapshot of registered event and hook interceptors.
+   */
+  getInterceptorInspectionSnapshot(): EventInterceptorInspectionSnapshot {
+    return {
+      eventEmissions: this.emissionInterceptorRecords.map((record, order) => ({
+        order,
+        ownerResourceId: record.ownerResourceId,
+        name: record.name,
+      })),
+      hookExecutions: this.hookInterceptorRecords.map((record, order) => ({
+        order,
+        ownerResourceId: record.ownerResourceId,
+        name: record.name,
+      })),
+    };
   }
 
   /**
@@ -277,7 +345,9 @@ export class EventManager {
     this.dispatchAdapter = undefined;
     this.registry.clear();
     this.emissionInterceptors = [];
+    this.emissionInterceptorRecords.length = 0;
     this.hookInterceptors.length = 0;
+    this.hookInterceptorRecords.length = 0;
     this.hookExecutor = undefined;
   }
 

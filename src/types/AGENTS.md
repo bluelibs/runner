@@ -20,7 +20,8 @@ concise and accurate; if the guidance remains accurate, make no artificial edits
   [tag.ts](tag.ts), [tagged.ts](tagged.ts), and [contracts.ts](contracts.ts) describe
   attachment contracts, tag discovery, and input/output/config enforcement.
 - [utilities.ts](utilities.ts) maps dependency definitions to injected values,
-  handles optional dependencies, and infers validation schema inputs.
+  handles optional dependencies, and infers validation schema inputs (including
+  [standardSchema.ts](standardSchema.ts) Standard Schema v1 contracts).
 - [runner.ts](runner.ts) owns `IRuntime` and run options;
   [runtimeInspection.ts](runtimeInspection.ts) describes inspection views.
 - [executionContext.ts](executionContext.ts), [executionJournal.ts](executionJournal.ts),
@@ -37,8 +38,9 @@ concise and accurate; if the guidance remains accurate, make no artificial edits
 
 - Type-level dependency values must match the actual injected callable/accessor/value
   shape. Optional wrappers and before-init tag dependencies need their distinct semantics.
-- Keep schema inference compatible with parse-based schemas, decorated constructors,
-  and Match patterns. Preserve transformed output types and awaited result handling.
+- Keep schema inference compatible with parse-based schemas, Standard Schema v1
+  (`"~standard"`), decorated constructors, and Match patterns. Preserve
+  transformed output types and awaited result handling.
 - `contracts.ts` uses the `CONTRACT` brand, tuple-preserving extraction, intersections,
   and violation types. Test impossible intersections and promise-aware results.
 - Symbols distinguish configured wrappers, original definitions, overrides, and

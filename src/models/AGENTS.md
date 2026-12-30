@@ -15,7 +15,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `DependencyProcessor.ts` coordinates dependency-computation order and exposes
   `resourceInitializer`, `dependencyExtractor`, `hookEventBuffer`, and
   `resourceScheduler` directly. `dependency-processor/` splits extraction
-  (`ResourceDependencyWrapper`, `TagDependencyBuilder`), `HookEventBuffer`
+  (`ResourceDependencyWrapper`, `ownerAwareProxies`, `TagDependencyBuilder`), `HookEventBuffer`
   (listener attachment and flush), and `ResourceScheduler`.
 - `TaskRunner.ts` owns admission, health checks, execution context, and composed
   task runner caching. `task-runner/TaskHealthPolicyChecker.ts` implements the
@@ -43,7 +43,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
   sources directly from the runtime wrappers.
 - `ExecutionJournal.ts` stores typed, identity-keyed metadata for one execution
   tree; forwarded journals deliberately share state with nested task calls.
-- `runtime-inspector/` builds runtime inspection views; `HealthReporter.ts`
+- `runtime-inspector/` builds runtime definition, middleware, and active runtime interceptor inspection views; `HealthReporter.ts`
   coordinates resource health. `Logger.ts`, `LogPrinter.ts`, and
   `UnhandledError.ts` own logging and unhandled-error reporting.
 - `Queue.ts` and `Semaphore.ts` are reusable concurrency primitives.

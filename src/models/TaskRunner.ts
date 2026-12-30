@@ -186,6 +186,19 @@ export class TaskRunner {
     interceptor: TaskRunnerInterceptor,
     options?: TaskRunnerInterceptOptions,
   ): void {
+    this.interceptOwned(interceptor, options);
+  }
+
+  /**
+   * @internal
+   * Same behavior as `intercept()`, while recording the installing resource id
+   * for runtime inspection.
+   */
+  public interceptOwned(
+    interceptor: TaskRunnerInterceptor,
+    options?: TaskRunnerInterceptOptions,
+    ownerResourceId?: string,
+  ): void {
     if (this.store.isLocked) {
       interceptAfterLockError.throw({});
     }
@@ -206,7 +219,16 @@ export class TaskRunner {
       return interceptor(next, input);
     };
 
-    this.middlewareManager.intercept("task", conditionalInterceptor);
+    this.middlewareManager.interceptOwned(
+      "task",
+      conditionalInterceptor,
+      ownerResourceId,
+      {
+        source: "taskRunner",
+        filtered: Boolean(options?.when),
+        name: interceptor.name,
+      },
+    );
   }
 
   /**

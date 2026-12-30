@@ -52,7 +52,6 @@ export class UserService {
 @Module({
   imports: [TypeOrmModule.forFeature([User])],
   providers: [UserService, MailerService],
-  controllers: [UserController],
 })
 export class UserModule {}
 ```
@@ -169,24 +168,21 @@ describe("createUser", () => {
 ```typescript
 describe("createUser (integration)", () => {
   it("creates user through full pipeline", async () => {
-    // r.override(base, fn) builds replacement definitions
-    // .overrides([...]) applies them in this test container
-    const testApp = r
-      .resource("test")
-      .register([app])
-      .overrides([
+    // Pass r.override(...) directly to run() while keeping canonical ids intact.
+    // `await using` disposes the runtime automatically when the test ends
+    // (requires `@types/node` or `ESNext.Disposable`; otherwise use `try/finally` + `runtime.dispose()`).
+    await using runtime = await run(app, {
+      overrides: [
         r.override(db, async () => mockDb),
         r.override(mailer, async () => mockMailer),
-      ])
-      .build();
+      ],
+    });
 
-    const { runTask, dispose } = await run(testApp);
-    const result = await runTask(createUser, {
+    const result = await runtime.runTask(createUser, {
       name: "Ada",
       email: "ada@test.com",
     });
     expect(result.id).toBeDefined();
-    await dispose();
   });
 });
 ```
@@ -207,7 +203,7 @@ describe("createUser (integration)", () => {
 | **Scope**       | Web framework (HTTP-centric)                 | Application toolkit (any TypeScript app)                               |
 | **Middleware**  | Guards, interceptors, pipes (HTTP lifecycle) | Composable, type-safe, with journal introspection                      |
 | **Concurrency** | Bring your own                               | Built-in Semaphore and Queue primitives                                |
-| **Bundle Size** | Large (full framework)                       | Tree-shakable (import what you use)                                    |
+| **Bundle Size** | Large (full framework)                       | Split entrypoints (portable core, Node-only extras, optional decorators) |
 
 > **TL;DR:** NestJS gives you a structured web framework with conventions. Runner gives you a composable toolkit with **production-ready reliability built in** -- you bring the structure that fits your app.
 

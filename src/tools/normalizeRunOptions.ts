@@ -54,6 +54,10 @@ export function normalizeRunOptions(
     bufferLogs: options?.logs?.bufferLogs ?? false,
   };
 
+  const overrides = options?.overrides
+    ? Object.freeze([...options.overrides])
+    : undefined;
+
   return {
     debug,
     logs: Object.freeze(logs),
@@ -65,6 +69,7 @@ export function normalizeRunOptions(
     dryRun,
     executionContext: resolveExecutionContextConfig(options?.executionContext),
     identity: options?.identity ?? null,
+    overrides,
     lazy,
     lifecycleMode,
     mode,

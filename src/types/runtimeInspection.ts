@@ -110,6 +110,87 @@ export interface IRuntimeGraphSnapshot {
   readonly definitions: readonly IRuntimeDefinitionInspection[];
 }
 
+/** Runtime API surface that registered a global task interceptor. */
+export type RuntimeGlobalTaskInterceptorSource =
+  | "taskRunner"
+  | "middlewareManager";
+
+/** A global task interceptor installed before runtime lock. */
+export interface IRuntimeGlobalTaskInterceptorInspection {
+  /** Zero-based wrapping order; lower values wrap higher values. */
+  readonly order: number;
+  /** Runtime API surface that registered this interceptor. */
+  readonly source: RuntimeGlobalTaskInterceptorSource;
+  /** Canonical id of the resource that installed this interceptor, when known. */
+  readonly ownerResourceId?: string;
+  /** Function name of the interceptor when declared with a non-empty name. */
+  readonly name?: string;
+  /** True when registered via `taskRunner.intercept(..., { when })` with a filter predicate. */
+  readonly filtered: boolean;
+}
+
+/** A global resource interceptor installed via `middlewareManager.intercept("resource", ...)`. */
+export interface IRuntimeGlobalResourceInterceptorInspection {
+  /** Zero-based wrapping order; lower values wrap higher values. */
+  readonly order: number;
+  /** Canonical id of the resource that installed this interceptor, when known. */
+  readonly ownerResourceId?: string;
+  /** Function name of the interceptor when declared with a non-empty name. */
+  readonly name?: string;
+}
+
+/** A per-task interceptor installed via injected `task.intercept(...)`. */
+export interface IRuntimeTaskLocalInterceptorInspection {
+  /** Canonical id of the intercepted task. */
+  readonly taskId: string;
+  /** Zero-based wrapping order on this task; lower values wrap higher values. */
+  readonly order: number;
+  /** Canonical id of the resource that installed this interceptor, when known. */
+  readonly ownerResourceId?: string;
+  /** Function name of the interceptor when declared with a non-empty name. */
+  readonly name?: string;
+}
+
+/** A per-middleware interceptor installed via `middlewareManager.interceptMiddleware(...)`. */
+export interface IRuntimeMiddlewareInterceptorInspection {
+  /** Canonical id of the intercepted middleware, or its recorded id when unregistered. */
+  readonly middlewareId: string;
+  /** Zero-based wrapping order on this middleware; lower values wrap higher values. */
+  readonly order: number;
+  /** Canonical id of the resource that installed this interceptor, when known. */
+  readonly ownerResourceId?: string;
+  /** Function name of the interceptor when declared with a non-empty name. */
+  readonly name?: string;
+}
+
+/** A global event emission or hook execution interceptor installed via `eventManager`. */
+export interface IRuntimeEventInterceptorInspection {
+  /** Zero-based wrapping order; lower values wrap higher values. */
+  readonly order: number;
+  /** Canonical id of the resource that installed this interceptor, when known. */
+  readonly ownerResourceId?: string;
+  /** Function name of the interceptor when declared with a non-empty name. */
+  readonly name?: string;
+}
+
+/** Immutable snapshot of active runtime interceptors installed before runtime lock. */
+export interface IRuntimeInterceptorsSnapshot {
+  /** Global task interceptors installed via `taskRunner.intercept` or `middlewareManager.intercept("task")`. */
+  readonly globalTasks: readonly IRuntimeGlobalTaskInterceptorInspection[];
+  /** Global resource interceptors installed via `middlewareManager.intercept("resource")`. */
+  readonly globalResources: readonly IRuntimeGlobalResourceInterceptorInspection[];
+  /** Per-task interceptors installed via injected `task.intercept(...)`, ordered by canonical task id then order. */
+  readonly perTask: readonly IRuntimeTaskLocalInterceptorInspection[];
+  /** Per-task-middleware interceptors installed via `middlewareManager.interceptMiddleware(taskMw, ...)`, ordered by middleware id then order. */
+  readonly perTaskMiddleware: readonly IRuntimeMiddlewareInterceptorInspection[];
+  /** Per-resource-middleware interceptors installed via `middlewareManager.interceptMiddleware(resourceMw, ...)`, ordered by middleware id then order. */
+  readonly perResourceMiddleware: readonly IRuntimeMiddlewareInterceptorInspection[];
+  /** Global event emission interceptors installed via `eventManager.intercept(...)`. */
+  readonly eventEmissions: readonly IRuntimeEventInterceptorInspection[];
+  /** Global hook execution interceptors installed via `eventManager.interceptHook(...)`. */
+  readonly hookExecutions: readonly IRuntimeEventInterceptorInspection[];
+}
+
 /** Read-only tooling surface for inspecting a compiled runtime graph. */
 export interface IRuntimeInspector {
   /** Returns an immutable snapshot of every registered definition. */
@@ -118,6 +199,8 @@ export interface IRuntimeInspector {
   explain(
     definitionOrCanonicalId: RegisterableItem | string,
   ): IRuntimeDefinitionInspection;
+  /** Returns an immutable snapshot of active runtime interceptors installed before runtime lock. */
+  interceptors(): IRuntimeInterceptorsSnapshot;
 }
 
 /** Runtime contract with the additive compiled-graph inspection surface. */
