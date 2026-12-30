@@ -28,7 +28,7 @@ This release includes all changes from 6.12.0. If upgrading from 6.11, review th
 
 ### Dependencies
 
-- Update the locked versions of `amqplib` to 2.4.5, `cron-parser` to 5.12.0, `ioredis` to 6.2.0, and `lru-cache` to 11.6.6.
+- Update the locked versions of `amqplib` to 2.4.5, `cron-parser` to 5.12.0, `ioredis` to 6.2.0, and `lru-cache` to 11.6.8.
 
 ### Verification
 
