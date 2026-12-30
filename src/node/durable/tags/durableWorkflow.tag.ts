@@ -26,6 +26,11 @@ export interface DurableWorkflowTagConfig {
   /** Overrides successful execution history retention for this workflow. */
   retention?: ExecutionRetention;
   /**
+   * Default scheduling priority for executions of this workflow. Explicit
+   * start and schedule priorities override it; omitted means `0`.
+   */
+  priority?: number;
+  /**
    * Optional stable durable workflow key persisted across refactors.
    * When omitted, durable falls back to the canonical runtime task id.
    */
@@ -59,9 +64,15 @@ export interface DurableWorkflowTagConfig {
 }
 
 const positiveInteger = Match.Range({ min: 1, integer: true });
+const safeInteger = Match.Range({
+  min: Number.MIN_SAFE_INTEGER,
+  max: Number.MAX_SAFE_INTEGER,
+  integer: true,
+});
 
 const durableWorkflowConfigPattern = Match.compile({
   key: Match.Optional(Match.NonEmptyString),
+  priority: Match.Optional(safeInteger),
   version: Match.Optional(positiveInteger),
   commands: Match.Optional(
     Match.ArrayOf(Match.Where((value): value is AnyTask => isTask(value))),
@@ -139,6 +150,13 @@ export function getDurableWorkflowConcurrency(
 ): DurableWorkflowConcurrency | undefined {
   if (!task) return undefined;
   return durableWorkflowTag.extract(task.tags ?? [])?.concurrency;
+}
+
+/** Returns the workflow descriptor's default scheduling priority, when declared. */
+export function getDurableWorkflowPriority(
+  task: Pick<AnyTask, "id" | "tags">,
+): number | undefined {
+  return durableWorkflowTag.extract(task)?.priority;
 }
 
 /**

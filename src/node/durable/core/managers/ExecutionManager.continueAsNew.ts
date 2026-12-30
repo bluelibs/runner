@@ -130,6 +130,7 @@ export async function continueExecutionAsNew(params: {
   const successor: Execution = {
     id: createExecutionId(),
     workflowKey: latest.workflowKey,
+    ...(latest.priority === undefined ? {} : { priority: latest.priority }),
     ...((params.options?.version ?? latest.workflowVersion) === undefined
       ? {}
       : { workflowVersion: params.options?.version ?? latest.workflowVersion }),

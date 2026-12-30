@@ -17,7 +17,10 @@ import {
 } from "../types";
 import { durableExecutionInvariantError } from "../../../../errors";
 import { assertExecutionPriority, createExecutionId } from "../utils";
-import { durableWorkflowTag } from "../../tags/durableWorkflow.tag";
+import {
+  durableWorkflowTag,
+  getDurableWorkflowPriority,
+} from "../../tags/durableWorkflow.tag";
 
 type AnyTask = ITask<any, Promise<any>, any, any, any, any>;
 
@@ -51,7 +54,9 @@ export async function createPendingExecution(
   options: ExecuteOptions | undefined,
   executionId?: string,
 ): Promise<Execution<unknown, unknown>> {
-  assertExecutionPriority(options?.priority);
+  const requestedPriority = options?.priority;
+  assertExecutionPriority(requestedPriority);
+  const priority = requestedPriority ?? getDurableWorkflowPriority(task);
   const policy =
     options?.retention ??
     durableWorkflowTag.extract(task)?.retention ??
@@ -81,7 +86,7 @@ export async function createPendingExecution(
   const now = new Date();
   return {
     id: executionId ?? createExecutionId(),
-    ...(options?.priority === undefined ? {} : { priority: options.priority }),
+    ...(priority === undefined ? {} : { priority }),
     workflowKey: deps.getTaskWorkflowKey(task),
     ...(deps.store.recordExecutionHistory ? { historyRecorded: true } : {}),
     ...(durableWorkflowTag.extract(task)?.version === undefined

@@ -310,6 +310,23 @@ It does not preempt a running attempt and does not reorder external queue
 transport deliveries. Child workflows and schedules accept the same option,
 and a schedule propagates its priority to the executions it starts.
 
+Set a workflow-wide default on the `durableWorkflow` descriptor:
+
+```ts
+const refund = r
+  .task("refund")
+  .tags([tags.durableWorkflow.with({ priority: 10 })])
+  .run(async (input: RefundInput) => {
+    // ...
+  })
+  .build();
+```
+
+An explicit `start(...)`, child workflow, or schedule priority overrides the
+descriptor default. With none provided, the descriptor priority applies;
+without either, priority is `0`. Existing schedules keep their stored priority
+until updated or reconciled with a different declared value.
+
 After `cooldown()` starts, new top-level `start(...)`, `startAndWait(...)`, and
 `signal(...)` calls reject, and background durable ownership stops taking new
 work. Already-admitted executions can still be observed with `wait(...)`, and

@@ -1,5 +1,8 @@
 import type { IDurableStore } from "../interfaces/store";
-import { getDurableWorkflowVersion } from "../../tags/durableWorkflow.tag";
+import {
+  getDurableWorkflowPriority,
+  getDurableWorkflowVersion,
+} from "../../tags/durableWorkflow.tag";
 import type {
   EnsureScheduleOptions,
   ScheduleConfig,
@@ -95,7 +98,14 @@ export class ScheduleManager {
       assertScheduleTarget(existing, target);
       await reschedule(
         this.store,
-        this.makeSchedule(scheduleId, target, input, options, existing),
+        this.makeSchedule(
+          scheduleId,
+          target,
+          input,
+          options,
+          existing,
+          getDurableWorkflowPriority(task),
+        ),
       );
       return scheduleId;
     });
@@ -120,7 +130,14 @@ export class ScheduleManager {
         assertScheduleOwner(await this.store.getSchedule(id));
         await reschedule(
           this.store,
-          this.makeSchedule(id, target, input, options),
+          this.makeSchedule(
+            id,
+            target,
+            input,
+            options,
+            undefined,
+            getDurableWorkflowPriority(task),
+          ),
         );
       });
       return id;
@@ -128,6 +145,7 @@ export class ScheduleManager {
 
     const delay = options.delay ?? 0;
     assertExecutionPriority(options.priority);
+    const priority = options.priority ?? getDurableWorkflowPriority(task);
     const fireAt =
       options.at ??
       new Date((this.store.getWorkflowTime?.() ?? Date.now()) + delay);
@@ -139,7 +157,7 @@ export class ScheduleManager {
       type: TimerType.Scheduled,
       fireAt,
       status: TimerStatus.Pending,
-      ...(options.priority === undefined ? {} : { priority: options.priority }),
+      ...(priority === undefined ? {} : { priority }),
     });
 
     return id;
@@ -161,15 +179,17 @@ export class ScheduleManager {
     input: unknown,
     options: EnsureScheduleOptions,
     existing?: Schedule | null,
+    defaultPriority?: number,
   ): Schedule {
     assertExecutionPriority(options.priority);
+    const priority = options.priority ?? existing?.priority ?? defaultPriority;
     const updatedAt = new Date(this.store.getWorkflowTime?.() ?? Date.now());
     return {
       ...existing,
       ...target,
       id,
       input,
-      ...(options.priority === undefined ? {} : { priority: options.priority }),
+      ...(priority === undefined ? {} : { priority }),
       type: options.cron ? ScheduleType.Cron : ScheduleType.Interval,
       pattern: options.cron ?? String(options.interval),
       timezone: options.cron ? options.timezone : undefined,
@@ -196,6 +216,8 @@ export class ScheduleManager {
         this.getScheduleTarget(task),
         config.input,
         config,
+        undefined,
+        getDurableWorkflowPriority(task),
       ),
       owner,
     };

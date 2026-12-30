@@ -72,6 +72,7 @@ function buildRestartedExecution(
   return {
     id: createExecutionId(),
     workflowKey: source.workflowKey,
+    ...(source.priority === undefined ? {} : { priority: source.priority }),
     ...(source.workflowVersion === undefined
       ? {}
       : { workflowVersion: source.workflowVersion }),

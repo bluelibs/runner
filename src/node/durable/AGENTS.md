@@ -23,7 +23,7 @@ If you make changes within this directory, update this AGENTS.md in the same cha
 - `queue/`: memory, RabbitMQ, and Redis Streams execution delivery. RabbitMQ delegates shared transport to `../queue/`. Redis Streams owns one stream and consumer group per queue.
 - `bus/`: memory, Redis pub/sub, PostgreSQL result and command wake-ups, and no-op notifications.
 - `resources/`: built-in backend composition (`memoryWorkflow`, `redisWorkflow`, `sqliteWorkflow`, `postgresWorkflow`), isolation defaults, and shutdown abort hook.
-- `tags/`: workflow key/admission/signal metadata and durable runtime discovery.
+- `tags/`: workflow key/admission/signal/default-priority metadata and durable runtime discovery.
 - `emitters/` and `events.ts`: translate audit records into Runner events.
 - `optionalDeps/`: lazy access to Redis, RabbitMQ, SQLite (`node:sqlite`), and PostgreSQL (`pg`) dependencies.
 - `test-utils.ts`: unchanged disposable setup and bounded polling; `test-runtime.ts` adds Runner-backed virtual workflow timers, settled-worker restart, and structural replay checks.
