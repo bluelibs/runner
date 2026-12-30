@@ -30,6 +30,11 @@ This release includes all changes from 6.12.0. If upgrading from 6.11, review th
 
 - Update the locked versions of `amqplib` to 2.4.5, `cron-parser` to 5.12.0, `ioredis` to 6.2.0, and `lru-cache` to 11.6.6.
 
+### Verification
+
+- Node 22 `npm run qa` passed: 6,328 tests, zero failures, plus lint, typecheck, builds, entry points, consumer bundles, benchmark-comparator tests, and documentation-generator tests.
+- Built and inspected the 6.13.0 npm tarball (873 entries): package version, exports, built entry points, declarations, and materialized skill references were present.
+
 ## 6.12.0
 
 If you are upgrading from 6.10, follow the [6.11.0 upgrade notes](#upgrade-from-610) for RPC, durable signal delivery, and worker rollout.
